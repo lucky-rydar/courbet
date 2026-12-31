@@ -1,0 +1,13 @@
+#!/bin/sh
+# USB network: the phone appears to the host as a network card
+set -e
+modprobe libcomposite
+g=/sys/kernel/config/usb_gadget/g1
+[ -e $g ] && exit 0
+mkdir -p $g/strings/0x409 $g/configs/c.1 $g/functions/ncm.usb0
+echo 0x1d6b > $g/idVendor
+echo 0x0104 > $g/idProduct
+echo courbet > $g/strings/0x409/product
+echo 0001 > $g/strings/0x409/serialnumber
+ln -s $g/functions/ncm.usb0 $g/configs/c.1/
+ls /sys/class/udc | head -n1 > $g/UDC

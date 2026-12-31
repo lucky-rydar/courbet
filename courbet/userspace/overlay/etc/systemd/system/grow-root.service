@@ -1,0 +1,8 @@
+[Unit]
+Description=Grow the root filesystem to the whole partition, once
+ConditionPathExists=!/var/lib/grow-root.done
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'resize2fs /dev/disk/by-partlabel/userdata && touch /var/lib/grow-root.done'
+[Install]
+WantedBy=multi-user.target

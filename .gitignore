@@ -1,0 +1,10 @@
+# fetched sources, build results, personal settings
+/src/
+/out/
+/tools/
+/local.yaml
+*.img
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/

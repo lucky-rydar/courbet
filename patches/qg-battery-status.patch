@@ -1,0 +1,29 @@
+diff --git a/drivers/power/supply/qcom_qg.c b/drivers/power/supply/qcom_qg.c
+index 18276976c..1ea0ffb34 100644
+--- a/drivers/power/supply/qcom_qg.c
++++ b/drivers/power/supply/qcom_qg.c
+@@ -130,9 +130,22 @@ static int qcom_qg_get_property(struct power_supply *psy,
+ 	int ret;
+ 
+ 	switch (psp) {
+-	case POWER_SUPPLY_PROP_STATUS:
+-		val->intval = POWER_SUPPLY_STATUS_UNKNOWN;
++	case POWER_SUPPLY_PROP_STATUS: {
++		int curr;
++
++		/* qcom_qg_get_current() already returns positive = charging. */
++		ret = qcom_qg_get_current(chip, QG_S2_NORMAL_AVG_I_DATA0_REG,
++					  &curr);
++		if (ret)
++			return ret;
++		if (curr > 10000)
++			val->intval = POWER_SUPPLY_STATUS_CHARGING;
++		else if (curr < -10000)
++			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
++		else
++			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
+ 		break;
++	}
+ 	case POWER_SUPPLY_PROP_TECHNOLOGY:
+ 		val->intval = POWER_SUPPLY_TECHNOLOGY_LION;
+ 		break;

@@ -1,0 +1,7 @@
+[connection]
+id=usb
+type=ethernet
+interface-name=usb0
+[ipv4]
+method=shared
+address1=172.16.42.1/24

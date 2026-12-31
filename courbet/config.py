@@ -1,0 +1,160 @@
+"""Project root, profiles (profiles/*.yaml) and local settings (local.yaml)."""
+import glob
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+MARKER = ".courbet"
+USERSPACES = ("debian-trixie",)
+
+
+class ConfigError(Exception):
+    pass
+
+
+def find_root(start: Path) -> Path:
+    start = start.resolve()
+    for d in (start, *start.parents):
+        if (d / MARKER).exists():
+            return d
+    raise ConfigError(f"not inside a courbet project (no {MARKER} file here or above)")
+
+
+def _read(path: Path) -> dict:
+    try:
+        data = yaml.safe_load(path.read_text()) or {}
+    except FileNotFoundError:
+        raise ConfigError(f"no such file: {path}")
+    except yaml.YAMLError as e:
+        raise ConfigError(f"{path}: {e}")
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path}: expected a mapping")
+    return data
+
+
+def _merge(base: dict, over: dict) -> dict:
+    """Mappings are merged key by key; everything else, lists included, is replaced."""
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def profile_names(root: Path) -> list[str]:
+    return sorted(p.stem for p in (root / "profiles").glob("*.yaml"))
+
+
+def profile_data(root: Path, name: str, seen: tuple = ()) -> dict:
+    if name in seen:
+        raise ConfigError(f"profiles extend each other in a loop: {' -> '.join((*seen, name))}")
+    data = _read(root / "profiles" / f"{name}.yaml")
+    parent = data.pop("extends", None)
+    return _merge(profile_data(root, parent, (*seen, name)), data) if parent else data
+
+
+@dataclass
+class Source:
+    name: str
+    git: str | None = None
+    ref: str | None = None
+    path: Path | None = None  # a local directory: never modified
+
+    def directory(self, root: Path) -> Path:
+        return self.path or root / "src" / self.name
+
+
+@dataclass
+class Kernel:
+    source: str
+    dtb: str
+    config: list[str]
+    patches: list[str] = field(default_factory=list)
+    exclude: list[str] = field(default_factory=list)
+    append: dict = field(default_factory=dict)
+
+
+@dataclass
+class Userspace:
+    name: str
+    packages: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Profile:
+    name: str
+    root: Path
+    sources: dict[str, Source]
+    kernel: Kernel
+    userspace: Userspace
+    firmware: str | None = None
+    boot: dict = field(default_factory=dict)
+
+    @property
+    def out(self) -> Path:
+        return self.root / "out" / self.name
+
+    def source(self, name: str) -> Source:
+        if name not in self.sources:
+            raise ConfigError(f"profile {self.name}: unknown source '{name}'")
+        return self.sources[name]
+
+    def resolve(self, ref: str) -> list[Path]:
+        """'source:path' or a project-relative path; a '*' expands to the files that match."""
+        if ":" in ref:
+            name, rel = ref.split(":", 1)
+            path = self.source(name).directory(self.root) / rel
+        else:
+            path = self.root / Path(ref).expanduser()
+        if "*" not in ref:
+            return [path]
+        found = sorted(Path(p) for p in glob.glob(str(path)))
+        if not found:
+            raise ConfigError(f"nothing matches {ref} (run `courbet fetch`?)")
+        return found
+
+    def override_kernel(self, directory: Path) -> None:
+        self.sources[self.kernel.source] = Source(self.kernel.source, path=directory.expanduser().resolve())
+
+
+def load_profile(root: Path, name: str) -> Profile:
+    d = profile_data(root, name)
+    try:
+        sources = {}
+        for n, s in (d.get("sources") or {}).items():
+            path = s.get("path")
+            if not path and not (s.get("git") and s.get("ref")):
+                raise ConfigError(f"source '{n}' needs either 'path' or both 'git' and 'ref'")
+            sources[n] = Source(n, s.get("git"), str(s.get("ref") or ""),
+                                (root / Path(path).expanduser()).resolve() if path else None)
+        profile = Profile(name, root, sources, Kernel(**d["kernel"]), Userspace(**d["userspace"]),
+                          d.get("firmware"), d.get("boot") or {})
+    except (KeyError, TypeError, AttributeError) as e:
+        raise ConfigError(f"profile {name}: missing or unknown field: {e}")
+    if profile.userspace.name not in USERSPACES:
+        raise ConfigError(f"profile {name}: unknown userspace '{profile.userspace.name}' "
+                          f"(available: {', '.join(USERSPACES)})")
+    for pkg in profile.userspace.packages:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", str(pkg)):
+            raise ConfigError(f"profile {name}: bad package name: {pkg!r}")
+    return profile
+
+
+@dataclass
+class Local:
+    user: str | None = None
+    ssh_keys: list[str] = field(default_factory=list)
+    wifi_ssid: str | None = None
+    flash_via: str | None = None
+    hosts: list[str] = field(default_factory=lambda: ["courbet", "172.16.42.1"])
+
+
+def load_local(root: Path) -> Local:
+    path = root / "local.yaml"
+    if not path.exists():
+        return Local()
+    try:
+        return Local(**_read(path))
+    except TypeError as e:
+        raise ConfigError(f"{path}: {e}")

@@ -1,0 +1,42 @@
+# Default profile: Debian 13 on the mainline 6.17 port.
+
+# Named code sources. Each is either a git repository pinned to a ref,
+# or a local directory: { path: ~/dev/linux }. Local directories are used as they are.
+sources:
+  linux:
+    git: https://github.com/kevinwidjaja21/linux
+    ref: c792d8cedd2910b446b1a1f3906aa392abf7af45
+  mainline-courbet:
+    git: https://github.com/qualixxe/mainline-courbet
+    ref: 0bb80febd2b99d0db5807b75e845ba11f8051778
+  firmware-xiaomi-courbet:
+    git: https://github.com/sm7150-mainline/firmware-xiaomi-courbet
+    ref: 9f008a4f92e871db59475ec91a65bd82d410a899
+
+# "name:path" points into a source above; a plain path is relative to the project.
+kernel:
+  source: linux
+  dtb: qcom/sm7150-xiaomi-courbet
+  config:            # the first file is the base, the rest are merged on top
+    - mainline-courbet:config/base.config
+    - mainline-courbet:config/courbet.fragment
+    - mainline-courbet:config/courbet-goodix.fragment
+    - config/debian.fragment
+  patches:
+    - mainline-courbet:patches/*.patch
+    - patches/qg-battery-status.patch
+  exclude:
+    - courbet-goodix-spi-mode2-debug.patch   # debug only, does not apply
+  append:            # files appended to files of the kernel tree
+    arch/arm64/boot/dts/qcom/sm7150-xiaomi-courbet.dts:
+      - mainline-courbet:patches/courbet-usb-peripheral.dtsi
+
+firmware: firmware-xiaomi-courbet:lib/firmware
+
+boot:
+  cmdline: root=PARTLABEL=userdata rw rootwait console=tty0
+  mkbootimg: mainline-courbet:scripts/mkbootimg.py
+
+userspace:
+  name: debian-trixie
+  packages: []       # extra packages to install
