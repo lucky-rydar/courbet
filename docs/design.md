@@ -1,13 +1,13 @@
 # Design
 
-One `courbet` command (Python, Typer, installed with uv) replaces the loose shell scripts.
+A `courbet` command (Python, Typer, installed with uv) that builds and flashes. It does not
+manage the running phone.
 
-- **Profiles** (`profiles/*.yaml`) name the code sources (pinned git or local path), kernel
-  patches and config, and the userspace. They can extend one another. `local.yaml` holds
-  what is personal to one machine.
-- **Userspace** is one `name` (`debian-trixie`) plus extra `packages`. The tool decides the
-  rest. A new distribution is a builder script and an entry in `courbet/userspace`; a
-  hand-made userspace can become another kind of builder. Neither is designed yet.
+- **Profiles** are directories with `profile.yaml` plus their patches and config fragments.
+  Built-in ones ship in the package, so installing from git is enough; `./profiles/` in the
+  workspace adds more. A profile can extend another. It is always named on the command line.
+- **Workspace** is the current directory: `src/`, `out/`, `local.yaml`, own `profiles/`.
+- **Userspace** is one `name` (`debian-trixie`) plus extra `packages`. A new distribution is
+  a builder script and an entry in `courbet/userspace`. Not designed further yet.
 - **Local sources are never modified.** Fetched ones are patched, repeatably.
-- **Output**: a spinner with a short indented log window; `-V` for everything; full logs on disk.
-- Not done on purpose: other distributions, a graphical installer, storing secrets.
+- **Output**: a spinner with a short indented log window; `-V` for everything.

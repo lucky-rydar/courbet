@@ -31,7 +31,7 @@ def fetch(profile: Profile, source: Source, runner: Runner, reset: bool = False)
         return
     if head and _git(tree, "status", "--porcelain", "--untracked-files=no").stdout:
         raise ConfigError(f"{tree} has local changes and is not at {source.ref[:9]}; "
-                          "`courbet fetch --reset` discards them")
+                          "`courbet fetch <profile> --reset` discards them")
     runner.step(f"download {source.name}",
                 ["git", "-C", tree, "fetch", "--progress", "--depth", "1", source.git, source.ref])
     runner.step(f"check out {source.name}", ["git", "-C", tree, "checkout", "--detach", "FETCH_HEAD"])
@@ -44,7 +44,7 @@ def apply_patch(tree: Path, patch: Path) -> bool:
     done = _git(tree, "apply", str(patch))
     if done.returncode != 0:
         raise ConfigError(f"{patch.name} does not apply:\n{done.stderr.strip()}\n"
-                          "`courbet fetch --reset` restores a clean tree")
+                          "`courbet fetch <profile> --reset` restores a clean tree")
     return True
 
 

@@ -9,7 +9,7 @@ from .ui import Runner
 def build(profile: Profile, runner: Runner, jobs: int | None = None) -> None:
     tree = profile.source(profile.kernel.source).directory(profile.root)
     if not (tree / "Makefile").exists():
-        raise ConfigError(f"no kernel tree at {tree}; run `courbet fetch`")
+        raise ConfigError(f"no kernel tree at {tree}; run `courbet fetch {profile.name}`")
     out = profile.out / "kbuild"
     out.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "ARCH": "arm64", "CROSS_COMPILE": "aarch64-linux-gnu-"}

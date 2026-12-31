@@ -1,6 +1,0 @@
-# Copy to local.yaml (not committed). Everything here is optional.
-# user: alice                        # login created on the phone
-# ssh_keys: [~/.ssh/id_ed25519.pub]  # public keys allowed to log in
-# wifi_ssid: my-network              # the password is asked for, never stored
-# flash_via: user@host               # flash through another machine over SSH
-# hosts: [courbet, 172.16.42.1]      # where to look for the running phone

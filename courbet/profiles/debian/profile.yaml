@@ -1,4 +1,4 @@
-# Default profile: Debian 13 on the mainline 6.17 port.
+# Debian 13 on the mainline 6.17 port.
 
 # Named code sources. Each is either a git repository pinned to a ref,
 # or a local directory: { path: ~/dev/linux }. Local directories are used as they are.
@@ -13,7 +13,7 @@ sources:
     git: https://github.com/sm7150-mainline/firmware-xiaomi-courbet
     ref: 9f008a4f92e871db59475ec91a65bd82d410a899
 
-# "name:path" points into a source above; a plain path is relative to the project.
+# "name:path" points into a source above; a plain path is relative to this profile's directory.
 kernel:
   source: linux
   dtb: qcom/sm7150-xiaomi-courbet

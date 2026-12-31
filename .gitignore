@@ -2,6 +2,7 @@
 /src/
 /out/
 /tools/
+# workspace files when running from the repository
 /local.yaml
 *.img
 __pycache__/

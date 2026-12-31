@@ -25,7 +25,7 @@ def build(profile: Profile, runner: Runner) -> Path:
     boot = profile.out / "kbuild" / "arch" / "arm64" / "boot"
     kernel, dtb = boot / "Image.gz", boot / "dts" / f"{profile.kernel.dtb}.dtb"
     if not kernel.is_file() or not dtb.is_file():
-        raise ConfigError("no built kernel; run `courbet build kernel`")
+        raise ConfigError(f"no built kernel; run `courbet build kernel {profile.name}`")
     script = profile.resolve(profile.boot["mkbootimg"])[0]
     image = profile.out / "boot.img"
     with tempfile.TemporaryDirectory(dir=profile.out) as tmp:

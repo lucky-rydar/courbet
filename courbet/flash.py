@@ -20,7 +20,7 @@ def images(profile: Profile) -> dict[str, Path]:
     found = {"boot": profile.out / "boot.img", "rootfs": profile.out / "rootfs.img"}
     for name, path in found.items():
         if not path.is_file():
-            raise ConfigError(f"no {path.name}; run `courbet build {name}`")
+            raise ConfigError(f"no {path}; run `courbet build {name} {profile.name}`")
     return found
 
 

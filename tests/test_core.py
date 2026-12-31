@@ -1,61 +1,56 @@
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 
 from courbet import config, sources, ui, userspace
 
-ROOT = Path(__file__).resolve().parents[1]
 
-
-def project(tmp_path, **profiles):
-    (tmp_path / ".courbet").touch()
-    (tmp_path / "profiles").mkdir()
+def workspace(tmp_path, **profiles):
     for name, text in profiles.items():
-        (tmp_path / "profiles" / f"{name}.yaml").write_text(text)
+        (tmp_path / "profiles" / name).mkdir(parents=True)
+        (tmp_path / "profiles" / name / "profile.yaml").write_text(text)
     return tmp_path
 
 
-def test_default_profile_loads():
-    p = config.load_profile(ROOT, "debian")
+def test_builtin_profile_works_in_an_empty_directory(tmp_path):
+    p = config.load_profile(tmp_path, "debian")
     assert p.userspace.name == "debian-trixie"
-    assert p.kernel.source == "linux"
-    assert p.out == ROOT / "out" / "debian"
+    assert p.out == tmp_path / "out" / "debian"
+    assert p.source("linux").directory(p.root) == tmp_path / "src" / "linux"
+    for ref in (*p.kernel.config, *p.kernel.patches):
+        if ":" not in ref:
+            assert p.resolve(ref)[0].is_file()
 
 
-def test_find_root_walks_up(tmp_path):
-    project(tmp_path)
-    (tmp_path / "a" / "b").mkdir(parents=True)
-    assert config.find_root(tmp_path / "a" / "b") == tmp_path
+def test_paths_belong_to_the_profile_that_wrote_them(tmp_path):
+    root = workspace(tmp_path, mine="extends: debian\nuserspace: {packages: [yy]}\n",
+                     own="extends: debian\nkernel: {patches: ['patches/a.patch']}\n")
+    mine = config.load_profile(root, "mine")
+    assert mine.userspace.packages == ["yy"]
+    assert mine.userspace.name == "debian-trixie"
+    assert str(config.BUILTIN / "debian/config/debian.fragment") in mine.kernel.config
+    own = config.load_profile(root, "own")
+    assert own.kernel.patches == [str(root / "profiles/own/patches/a.patch")]
 
 
-def test_extends_merges_and_replaces_lists(tmp_path):
-    root = project(
-        tmp_path,
-        base="sources: {linux: {git: u, ref: r}}\nkernel: {source: linux, dtb: d, config: [c], patches: [a]}\n"
-             "userspace: {name: debian-trixie, packages: [xx]}\n",
-        child="extends: base\nuserspace: {packages: [yy]}\n",
-    )
-    p = config.load_profile(root, "child")
-    assert p.userspace.packages == ["yy"]
-    assert p.userspace.name == "debian-trixie"
-    assert p.kernel.patches == ["a"]
+def test_unknown_profile_names_the_available_ones(tmp_path):
+    with pytest.raises(config.ConfigError, match="debian"):
+        config.load_profile(tmp_path, "nope")
 
 
 @pytest.mark.parametrize("userspace_block", [
     "{name: arch}", "{name: debian-trixie, release: x}", "{name: debian-trixie, packages: ['a b']}",
 ])
 def test_bad_userspace_is_rejected(tmp_path, userspace_block):
-    root = project(tmp_path, p=f"sources: {{}}\nkernel: {{source: l, dtb: d, config: [c]}}\nuserspace: {userspace_block}\n")
+    root = workspace(tmp_path, p=f"sources: {{}}\nkernel: {{source: l, dtb: d, config: [c]}}\nuserspace: {userspace_block}\n")
     with pytest.raises(config.ConfigError):
         config.load_profile(root, "p")
 
 
-def test_references_resolve_to_sources_and_project(tmp_path):
-    p = config.load_profile(ROOT, "debian")
-    assert p.resolve("linux:arch/x") == [ROOT / "src" / "linux" / "arch/x"]
-    assert p.resolve("config/debian.fragment") == [ROOT / "config/debian.fragment"]
+def test_source_references_resolve(tmp_path):
+    p = config.load_profile(tmp_path, "debian")
+    assert p.resolve("linux:arch/x") == [tmp_path / "src" / "linux" / "arch/x"]
     with pytest.raises(config.ConfigError):
         p.resolve("nope:x")
 
@@ -96,13 +91,6 @@ def test_runner_keeps_full_log_and_reports_failure(tmp_path):
         r.step("boom", ["sh", "-c", "seq 1 50; printf 'a\\rb\\n'; exit 3"])
     log = (tmp_path / "boom.log").read_text()
     assert "1\n2\n" in log and "50\na\nb\n" in log
-
-
-def test_status_is_parsed():
-    s = __import__("courbet.phone").phone.parse(
-        "h", "8100.5 1.0\n---\nwlan0 UP 192.0.2.5/24 \n---\nPOWER_SUPPLY_CAPACITY=76\n"
-             "POWER_SUPPLY_CURRENT_AVG=-74615\nPOWER_SUPPLY_TEMP=276\n")
-    assert (s.uptime, s.wifi_ip, s.percent, s.current_ma, s.temp) == (8100, "192.0.2.5", 76, -74, 27.6)
 
 
 def test_stage_holds_no_plain_password_and_allows_password_login_without_keys(tmp_path):

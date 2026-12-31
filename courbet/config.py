@@ -1,4 +1,9 @@
-"""Project root, profiles (profiles/*.yaml) and local settings (local.yaml)."""
+"""Profiles and local settings.
+
+A profile is a directory with profile.yaml and the files it needs. Built-in ones ship
+with the package; ./profiles/<name>/ in the workspace adds more or replaces them.
+The workspace is where src/, out/ and local.yaml live.
+"""
 import glob
 import re
 from dataclasses import dataclass, field
@@ -6,20 +11,12 @@ from pathlib import Path
 
 import yaml
 
-MARKER = ".courbet"
+BUILTIN = Path(__file__).parent / "profiles"
 USERSPACES = ("debian-trixie",)
 
 
 class ConfigError(Exception):
     pass
-
-
-def find_root(start: Path) -> Path:
-    start = start.resolve()
-    for d in (start, *start.parents):
-        if (d / MARKER).exists():
-            return d
-    raise ConfigError(f"not inside a courbet project (no {MARKER} file here or above)")
 
 
 def _read(path: Path) -> dict:
@@ -42,15 +39,46 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
-def profile_names(root: Path) -> list[str]:
-    return sorted(p.stem for p in (root / "profiles").glob("*.yaml"))
+def profiles(root: Path) -> dict[str, Path]:
+    """Name to directory; the workspace wins over the built-in profiles."""
+    found = {}
+    for base in (BUILTIN, root / "profiles"):
+        found.update({f.parent.name: f.parent for f in sorted(base.glob("*/profile.yaml"))})
+    return found
+
+
+def _local_path(directory: Path, ref: str) -> str:
+    """Make a profile-relative path absolute; leave 'source:path' references alone."""
+    return ref if ":" in ref else str(directory / Path(ref).expanduser())
+
+
+def _anchor(data: dict, directory: Path) -> dict:
+    """Resolve paths against the directory of the profile that wrote them, before merging."""
+    for source in (data.get("sources") or {}).values():
+        if isinstance(source, dict) and source.get("path"):
+            source["path"] = _local_path(directory, source["path"])
+    kernel = data.get("kernel") or {}
+    for key in ("config", "patches"):
+        if key in kernel:
+            kernel[key] = [_local_path(directory, r) for r in kernel[key]]
+    for target, refs in (kernel.get("append") or {}).items():
+        kernel["append"][target] = [_local_path(directory, r) for r in refs]
+    if data.get("firmware"):
+        data["firmware"] = _local_path(directory, data["firmware"])
+    if (data.get("boot") or {}).get("mkbootimg"):
+        data["boot"]["mkbootimg"] = _local_path(directory, data["boot"]["mkbootimg"])
+    return data
 
 
 def profile_data(root: Path, name: str, seen: tuple = ()) -> dict:
     if name in seen:
         raise ConfigError(f"profiles extend each other in a loop: {' -> '.join((*seen, name))}")
-    data = _read(root / "profiles" / f"{name}.yaml")
+    known = profiles(root)
+    if name not in known:
+        raise ConfigError(f"no profile '{name}' (available: {', '.join(known)})")
+    data = _read(known[name] / "profile.yaml")
     parent = data.pop("extends", None)
+    data = _anchor(data, known[name])
     return _merge(profile_data(root, parent, (*seen, name)), data) if parent else data
 
 
@@ -101,17 +129,17 @@ class Profile:
         return self.sources[name]
 
     def resolve(self, ref: str) -> list[Path]:
-        """'source:path' or a project-relative path; a '*' expands to the files that match."""
+        """'source:path' or an absolute path; a '*' expands to the files that match."""
         if ":" in ref:
             name, rel = ref.split(":", 1)
             path = self.source(name).directory(self.root) / rel
         else:
-            path = self.root / Path(ref).expanduser()
+            path = Path(ref)
         if "*" not in ref:
             return [path]
         found = sorted(Path(p) for p in glob.glob(str(path)))
         if not found:
-            raise ConfigError(f"nothing matches {ref} (run `courbet fetch`?)")
+            raise ConfigError(f"nothing matches {ref} (run `courbet fetch {self.name}`?)")
         return found
 
     def override_kernel(self, directory: Path) -> None:
@@ -127,7 +155,7 @@ def load_profile(root: Path, name: str) -> Profile:
             if not path and not (s.get("git") and s.get("ref")):
                 raise ConfigError(f"source '{n}' needs either 'path' or both 'git' and 'ref'")
             sources[n] = Source(n, s.get("git"), str(s.get("ref") or ""),
-                                (root / Path(path).expanduser()).resolve() if path else None)
+                                Path(path).resolve() if path else None)
         profile = Profile(name, root, sources, Kernel(**d["kernel"]), Userspace(**d["userspace"]),
                           d.get("firmware"), d.get("boot") or {})
     except (KeyError, TypeError, AttributeError) as e:
@@ -147,7 +175,6 @@ class Local:
     ssh_keys: list[str] = field(default_factory=list)
     wifi_ssid: str | None = None
     flash_via: str | None = None
-    hosts: list[str] = field(default_factory=lambda: ["courbet", "172.16.42.1"])
 
 
 def load_local(root: Path) -> Local:
