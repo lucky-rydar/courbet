@@ -1,8 +1,8 @@
 """Profiles and local settings.
 
 A profile is a directory with profile.yaml and the files it needs. Built-in ones ship
-with the package; ./profiles/<name>/ in the workspace adds more or replaces them.
-The workspace is where src/, out/ and local.yaml live.
+with the tool; ./profiles/<name>/ in the workspace adds more or replaces them.
+The workspace is where out/ and local.yaml live.
 """
 import glob
 import re
@@ -11,7 +11,9 @@ from pathlib import Path
 
 import yaml
 
-BUILTIN = Path(__file__).parent / "profiles"
+# an installed package carries a copy of profiles/; a checkout uses the directory itself
+_PACKAGED = Path(__file__).parent / "_profiles"
+BUILTIN = _PACKAGED if _PACKAGED.is_dir() else Path(__file__).parents[1] / "profiles"
 USERSPACES = ("debian-trixie",)
 
 
@@ -90,7 +92,7 @@ class Source:
     path: Path | None = None  # a local directory: never modified
 
     def directory(self, root: Path) -> Path:
-        return self.path or root / "src" / self.name
+        return self.path or root / "out" / "src" / self.name
 
 
 @dataclass
@@ -147,6 +149,8 @@ class Profile:
 
 
 def load_profile(root: Path, name: str) -> Profile:
+    if name == "src":
+        raise ConfigError("'src' is reserved: out/src holds the fetched sources")
     d = profile_data(root, name)
     try:
         sources = {}
@@ -172,9 +176,8 @@ def load_profile(root: Path, name: str) -> Profile:
 @dataclass
 class Local:
     user: str | None = None
-    ssh_keys: list[str] = field(default_factory=list)
-    wifi_ssid: str | None = None
-    flash_via: str | None = None
+    ssh_keys: list[str] | None = None  # None: not decided yet; []: no key
+    wifi_ssid: str | None = None  # "": no Wi-Fi
 
 
 def load_local(root: Path) -> Local:
@@ -185,3 +188,11 @@ def load_local(root: Path) -> Local:
         return Local(**_read(path))
     except TypeError as e:
         raise ConfigError(f"{path}: {e}")
+
+
+def save_local(root: Path, local: Local) -> Path:
+    path = root / "local.yaml"
+    data = {k: v for k, v in vars(local).items() if v is not None}
+    path.write_text("# personal settings for courbet; do not commit\n"
+                    + yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+    return path

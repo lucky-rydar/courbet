@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from courbet import config, sources, ui, userspace
+from courbet import ask, config, sources, ui, userspace
 
 
 def workspace(tmp_path, **profiles):
@@ -17,7 +17,7 @@ def test_builtin_profile_works_in_an_empty_directory(tmp_path):
     p = config.load_profile(tmp_path, "debian")
     assert p.userspace.name == "debian-trixie"
     assert p.out == tmp_path / "out" / "debian"
-    assert p.source("linux").directory(p.root) == tmp_path / "src" / "linux"
+    assert p.source("linux").directory(p.root) == tmp_path / "out" / "src" / "linux"
     for ref in (*p.kernel.config, *p.kernel.patches):
         if ":" not in ref:
             assert p.resolve(ref)[0].is_file()
@@ -50,7 +50,7 @@ def test_bad_userspace_is_rejected(tmp_path, userspace_block):
 
 def test_source_references_resolve(tmp_path):
     p = config.load_profile(tmp_path, "debian")
-    assert p.resolve("linux:arch/x") == [tmp_path / "src" / "linux" / "arch/x"]
+    assert p.resolve("linux:arch/x") == [tmp_path / "out" / "src" / "linux" / "arch/x"]
     with pytest.raises(config.ConfigError):
         p.resolve("nope:x")
 
@@ -106,3 +106,31 @@ def test_wrong_product_is_not_flashed():
     flash.check_product("product: courbet\nFinished.", False)
     with pytest.raises(config.ConfigError):
         flash.check_product("product: sweet\n", False)
+
+
+def test_wifi_list_puts_the_connected_network_first():
+    text = " :90:other\n*:40:home\\:net\n :95:\n :50:other\n"
+    assert ask.parse_wifi(text) == ["home:net", "other"]
+
+
+def test_selection_by_number_or_path():
+    assert ask.pick("2, /tmp/k.pub", ["a", "b"]) == ["b", "/tmp/k.pub"]
+
+
+def test_default_ssh_key_comes_first(tmp_path):
+    (tmp_path / ".ssh").mkdir()
+    for name in ("a.pub", "id_ed25519.pub", "id_ed25519"):
+        (tmp_path / ".ssh" / name).write_text("x")
+    assert [k.name for k in ask.host_keys(tmp_path)] == ["id_ed25519.pub", "a.pub"]
+
+
+def test_sources_live_under_out_and_src_is_not_a_profile(tmp_path):
+    p = config.load_profile(tmp_path, "debian")
+    assert p.source("linux").directory(p.root) == tmp_path / "out" / "src" / "linux"
+    with pytest.raises(config.ConfigError):
+        config.load_profile(tmp_path, "src")
+
+
+def test_local_settings_file_round_trips(tmp_path):
+    config.save_local(tmp_path, config.Local(user="u", ssh_keys=[], wifi_ssid="a: b"))
+    assert config.load_local(tmp_path) == config.Local(user="u", ssh_keys=[], wifi_ssid="a: b")

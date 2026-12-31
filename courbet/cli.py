@@ -1,5 +1,4 @@
 """The `courbet` command."""
-import getpass
 import os
 import re
 import shutil
@@ -12,7 +11,7 @@ import typer
 from rich.table import Table
 from rich.text import Text
 
-from . import __version__, boot, config, flash as flashing, kernel, sources, userspace
+from . import __version__, ask, boot, config, flash as flashing, kernel, sources, userspace
 from .ui import Runner, StepFailed, console
 
 CONTEXT = {"help_option_names": ["-h", "--help"]}
@@ -53,7 +52,7 @@ state = State()
 ProfileArg = Annotated[str, typer.Argument(metavar="PROFILE", show_default=False,
                                            help="See `courbet profile list`.")]
 Verbose = Annotated[bool, typer.Option("--verbose", "-V", help="Show the full output of every step.")]
-Directory = Annotated[Optional[Path], typer.Option("--dir", "-C", help="Workspace for src/ and out/ (default: here).")]
+Directory = Annotated[Optional[Path], typer.Option("--dir", "-C", help="Workspace for out/ and local.yaml (default: here).")]
 
 
 def apply(verbose: bool = False, directory: Path | None = None) -> None:
@@ -84,7 +83,7 @@ def fetch(profile: ProfileArg,
     """Download the sources of a profile and patch the kernel."""
     apply(verbose, directory)
     p = state.load(profile)
-    if reset and not typer.confirm(f"Discard all changes in the fetched sources under {state.root}/src?"):
+    if reset and not typer.confirm(f"Discard all changes in the fetched sources under {state.root}/out/src?"):
         raise typer.Abort()
     sources.fetch_all(p, state.runner(p), reset)
 
@@ -111,24 +110,18 @@ def build_boot(profile: ProfileArg, verbose: Verbose = False, directory: Directo
 
 
 def ask_provision(user, ssh_key, wifi, interactive) -> userspace.Provision:
-    """Flags first, then local.yaml, then questions."""
+    """Flags first, then local.yaml, then questions with defaults from this machine."""
     local = config.load_local(state.root)
-    user = user or local.user or (typer.prompt("User name on the phone", default=getpass.getuser())
-                                  if interactive else getpass.getuser())
+    user = user or local.user or (ask.user() if interactive else ask.host_user())
     if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", user) or user == "root":
         raise config.ConfigError(f"bad user name: {user!r}")
 
-    keys = list(ssh_key or [Path(k) for k in local.ssh_keys])
-    if not keys and interactive:
-        found = sorted((Path.home() / ".ssh").glob("*.pub"))
-        for i, k in enumerate(found, 1):
-            console.print(f"  [cyan]{i}[/] {k}")
-        answer = typer.prompt("SSH public key to authorise (number or path, empty for none)",
-                              default="1" if found else "", show_default=bool(found)).strip()
-        if answer.isdigit() and 0 < int(answer) <= len(found):
-            keys = [found[int(answer) - 1]]
-        elif answer:
-            keys = [Path(answer)]
+    if ssh_key:
+        keys = list(ssh_key)
+    elif local.ssh_keys is not None:
+        keys = [Path(k) for k in local.ssh_keys]
+    else:
+        keys = ask.ssh_keys() if interactive else []
     for k in keys:
         userspace.read_public_key(k)  # fail now, not after ten minutes of building
     if not keys:
@@ -136,7 +129,7 @@ def ask_provision(user, ssh_key, wifi, interactive) -> userspace.Provision:
 
     ssid = wifi if wifi is not None else local.wifi_ssid
     if ssid is None and interactive:
-        ssid = typer.prompt("Wi-Fi network name (empty to skip)", default="", show_default=False)
+        ssid = ask.wifi_ssid()
     wifi_password = os.environ.get("COURBET_WIFI_PASSWORD", "")
     if ssid and not wifi_password:
         if not interactive:
@@ -187,14 +180,12 @@ def build_all(profile: ProfileArg, user: User = None, ssh_key: SshKey = None, wi
 @app.command(rich_help_panel=BUILD)
 def flash(profile: ProfileArg,
           via: Annotated[Optional[str], typer.Option(help="Flash from another machine: user@host.")] = None,
-          local: Annotated[bool, typer.Option("--local", help="Ignore flash_via from local.yaml.")] = False,
           yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
           force: Annotated[bool, typer.Option(help="Do not check that the device is a courbet.")] = False,
           verbose: Verbose = False, directory: Directory = None):
     """Write the images to a phone in fastboot mode. [red]Erases its data.[/]"""
     apply(verbose, directory)
     p = state.load(profile)
-    via = None if local else via or config.load_local(state.root).flash_via
     for name, path in flashing.images(p).items():
         console.print(f"  {name:7} {path}  [dim]{datetime.fromtimestamp(path.stat().st_mtime):%F %R}[/]")
     console.print(f"  through {via or 'this machine'}")
@@ -239,6 +230,25 @@ def profile_new(name: str, base: Annotated[str, typer.Option("--from", help="Pro
     path.write_text(f"extends: {base}\n\n# Override only what differs. Plain paths are relative to this directory.\n"
                     "# sources:\n#   linux: {path: ~/dev/linux}\n# userspace:\n#   packages: [tmux]\n")
     console.print(f"created {path}")
+
+
+@app.command("create-local", rich_help_panel=SETUP)
+def create_local(directory: Directory = None):
+    """Ask for your settings and write local.yaml."""
+    apply(directory=directory)
+    path = state.root / "local.yaml"
+    if path.exists() and not typer.confirm(f"{path} exists. Replace it?"):
+        raise typer.Abort()
+    user = ask.user()
+    keys = ask.ssh_keys()
+    for k in keys:
+        userspace.read_public_key(k)
+    home = str(Path.home())
+    local = config.Local(user=user, ssh_keys=[str(k).replace(home, "~", 1) for k in keys],
+                         wifi_ssid=ask.wifi_ssid())
+    state.root.mkdir(parents=True, exist_ok=True)
+    console.print(f"written [bold]{config.save_local(state.root, local)}[/]")
+    console.print("[dim]passwords are not saved; `courbet build` asks for them[/]")
 
 
 @app.command(rich_help_panel=SETUP)

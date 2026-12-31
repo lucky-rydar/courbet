@@ -71,4 +71,5 @@ mke2fs -q -t ext4 -b 4096 -L debian -d "$R" "$IMAGE.raw" "${SIZE_MB}M"
 img2simg "$IMAGE.raw" "$IMAGE"
 rm "$IMAGE.raw"
 chown "$OWNER" "$IMAGE"
+rm -rf --one-file-system "$R"   # only the image is kept
 ls -lh "$IMAGE"

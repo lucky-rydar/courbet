@@ -24,9 +24,8 @@ def images(profile: Profile) -> dict[str, Path]:
     return found
 
 
-def local_fastboot(root: Path) -> str:
-    bundled = root / "tools/platform-tools/fastboot"
-    found = str(bundled) if bundled.exists() else shutil.which("fastboot")
+def local_fastboot() -> str:
+    found = shutil.which("fastboot")
     if not found:
         raise ConfigError("fastboot not found (Android platform-tools)")
     return found
@@ -49,7 +48,7 @@ def _probe(cmd: list[str]) -> str:
 
 def flash(profile: Profile, runner: Runner, via: str | None, force: bool = False) -> None:
     files = images(profile)
-    fastboot = local_fastboot(profile.root)
+    fastboot = local_fastboot()
     if not via:
         check_product(_probe([fastboot, "getvar", "product"]), force)
         for title, args in STEPS:

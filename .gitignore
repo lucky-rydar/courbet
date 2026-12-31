@@ -1,11 +1,6 @@
-# fetched sources, build results, personal settings
-/src/
+# everything the tool produces
 /out/
-/tools/
-# workspace files when running from the repository
+# personal settings
 /local.yaml
-*.img
 __pycache__/
 *.egg-info/
-.venv/
-.pytest_cache/

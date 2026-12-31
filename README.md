@@ -18,12 +18,14 @@ Update with `uv tool upgrade courbet`.
 Pick a directory for the sources and images and run everything from it:
 
     mkdir ~/courbet && cd ~/courbet
+    courbet create-local            # user name, SSH key, Wi-Fi network
     courbet profile list
     courbet build all debian        # fetch, then kernel, boot.img, rootfs.img
     courbet flash debian            # phone in fastboot mode (power + volume down)
 
-`debian` is the profile: it says what gets built. Sources go to `src/`, images to
-`out/<profile>/`. Use `-C DIR` or `COURBET_HOME` to run from elsewhere.
+`debian` is the profile: it says what gets built. Everything the tool produces goes to
+`out/`: sources in `out/src/`, images in `out/<profile>/`. Use `-C DIR` or `COURBET_HOME`
+to run from elsewhere.
 
 Single steps: `courbet fetch debian`, `courbet build kernel|boot|rootfs debian`.
 Flash from another machine: `courbet flash debian --via user@host`.
@@ -35,18 +37,18 @@ Flash from another machine: `courbet flash debian --via user@host`.
     courbet build all mine
 
 A profile is a directory with `profile.yaml` and any patches or config fragments it uses
-(see [the debian one](courbet/profiles/debian)). A source is a pinned git repository or a
+(see [the debian one](profiles/debian)). A source is a pinned git repository or a
 local directory (`{ path: ~/dev/linux }`), which is built as it is: no checkout, no patches.
 For a one-off: `courbet build kernel debian --source ~/dev/linux`.
 
 ## local.yaml
 
-Optional personal settings in the directory you run from. Do not commit it.
+Optional personal settings in the directory you run from, written by `courbet create-local`.
+Do not commit it.
 
     user: alice                        # login created on the phone
     ssh_keys: [~/.ssh/id_ed25519.pub]  # public keys allowed to log in
     wifi_ssid: my-network
-    flash_via: user@host               # always flash through this machine
 
 Passwords are asked for and not stored (`COURBET_USER_PASSWORD` and `COURBET_WIFI_PASSWORD`
 for unattended builds).
@@ -55,6 +57,11 @@ for unattended builds).
 
 Over a USB cable it is `ssh user@172.16.42.1`. There is no mDNS in the default image; add
 `avahi-daemon` to `userspace.packages` to reach it as `courbet.local`.
+
+## Development
+
+    uv tool install -e .
+    uvx --with-editable . pytest
 
 ## Battery warning
 
