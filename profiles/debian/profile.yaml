@@ -26,6 +26,7 @@ kernel:
     - patches/qg-battery-status.patch
     - patches/courbet-touch.patch   # FocalTech FT3658 touchscreen driver (panel 42_02_0b variant)
     - patches/courbet-charger.patch        # charge limit 80 %, 15 W input
+    - patches/courbet-wifi-vht.patch       # no 160 MHz claim, or some routers refuse 5 GHz
   exclude:
     - courbet-goodix-spi-mode2-debug.patch   # debug only, does not apply
     - courbet-goodix-gt9897.patch            # this phone has a FocalTech chip instead
