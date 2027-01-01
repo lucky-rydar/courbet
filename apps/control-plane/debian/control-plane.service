@@ -1,0 +1,11 @@
+[Unit]
+Description=Phone control plane
+
+[Service]
+ExecStart=/usr/bin/control-plane
+DynamicUser=yes
+RuntimeDirectory=control-plane
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

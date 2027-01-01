@@ -1,0 +1,12 @@
+[Unit]
+Description=Status screen on the power button
+Wants=control-plane.service
+After=control-plane.service getty@tty1.service
+Conflicts=getty@tty1.service
+
+[Service]
+ExecStart=/usr/bin/glance
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

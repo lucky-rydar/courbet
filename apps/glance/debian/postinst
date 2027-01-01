@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    # the shell script that did this job before the package existed
+    if [ -f /etc/systemd/system/status-screen.service ]; then
+        systemctl disable --now status-screen.service || true
+        rm -f /etc/systemd/system/status-screen.service /usr/local/sbin/status-screen
+    fi
+    systemctl disable --now getty@tty1.service || true
+fi
+#DEBHELPER#

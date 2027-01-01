@@ -1,0 +1,19 @@
+[workspace]
+members = ["protocol", "control-plane", "glance"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["courbet developers"]
+repository = "https://github.com/lucky-rydar/courbet"
+
+[workspace.dependencies]
+protocol = { path = "protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time", "sync", "signal", "process", "fs"] }
+
+[profile.release]
+strip = true
+lto = true

@@ -1,0 +1,22 @@
+[package]
+name = "control-plane"
+description = "Knows the state of the phone and serves it over a Unix socket"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+protocol.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+nix = { version = "0.29", features = ["fs", "net"] }
+
+[package.metadata.deb]
+maintainer = "courbet developers <noreply@localhost>"
+depends = "libc6"
+section = "admin"
+assets = [["target/release/control-plane", "usr/bin/", "755"]]
+maintainer-scripts = "debian"
+systemd-units = { enable = true }

@@ -1,0 +1,5 @@
+[build]
+target-dir = "../out/apps"   # every artifact goes under out/
+
+[target.aarch64-unknown-linux-gnu]
+linker = "aarch64-linux-gnu-gcc"
