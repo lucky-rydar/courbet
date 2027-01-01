@@ -1,0 +1,20 @@
+--- a/drivers/net/wireless/ath/ath10k/mac.c	2027-01-02 01:01:19.761346780 +0200
++++ b/drivers/net/wireless/ath/ath10k/mac.c	2027-01-02 01:01:19.805354520 +0200
+@@ -2256,9 +2256,15 @@
+ 		arg->peer_flags |= ar->wmi.peer_flags->need_gtk_2_way;
+ 	}
+ 
++	/* The WCN3990 firmware does protected management frames, but its
++	 * firmware-5.bin does not list the feature. Not told about them, it
++	 * stalls all traffic for 100 ms three times every 1.3 s with a WPA3
++	 * or PMF access point.
++	 */
+ 	if (sta->mfp &&
+-	    test_bit(ATH10K_FW_FEATURE_MFP_SUPPORT,
+-		     ar->running_fw->fw_file.fw_features)) {
++	    (ar->hw_rev == ATH10K_HW_WCN3990 ||
++	     test_bit(ATH10K_FW_FEATURE_MFP_SUPPORT,
++		      ar->running_fw->fw_file.fw_features))) {
+ 		arg->peer_flags |= ar->wmi.peer_flags->pmf;
+ 	}
+ }
