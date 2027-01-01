@@ -63,6 +63,10 @@ for unattended builds).
 
 ## On the phone
 
+The `debian` profile comes with Plasma Mobile: the phone logs into it without a password,
+at 275 % scale, and never switches its screen off. Remove the packages from
+`userspace.packages` for a system without a desktop.
+
 Over a USB cable it is `ssh user@172.16.42.1`. There is no mDNS in the default image; add
 `avahi-daemon` to `userspace.packages` to reach it as `courbet.local`.
 

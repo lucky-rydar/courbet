@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build a Debian arm64 image. Runs as root; `courbet build` sets the variables.
 set -euo pipefail
-: "${ROOTFS:?}" "${IMAGE:?}" "${STAGE:?}" "${OVERLAY:?}" "${MODULES:?}" "${RELEASE:?}" "${USERNAME:?}" "${OWNER:?}"
+: "${ROOTFS:?}" "${IMAGE:?}" "${STAGE:?}" "${OVERLAY:?}" "${PLASMA:?}" "${MODULES:?}" "${RELEASE:?}" "${USERNAME:?}" "${OWNER:?}"
 R="$ROOTFS"
 
 cleanup() { umount "$R/proc" 2>/dev/null || true; }
@@ -56,6 +56,29 @@ if [ -s "$STAGE/authorized_keys" ]; then
     install -d -m 700 "$R/home/$USERNAME/.ssh"
     install -m 600 "$STAGE/authorized_keys" "$R/home/$USERNAME/.ssh/authorized_keys"
     chroot "$R" chown -R "$USERNAME:$USERNAME" "/home/$USERNAME/.ssh"
+fi
+
+# with Plasma Mobile in the profile: log straight into it
+if [ -x "$R/usr/bin/startplasmamobile" ]; then
+    [ -x "$R/usr/sbin/greetd" ] || { echo "plasma-mobile needs greetd in the profile's packages"; exit 1; }
+    cat > "$R/etc/greetd/config.toml" <<S
+[terminal]
+vt = 7
+
+[default_session]
+command = "/usr/sbin/agreety --cmd /bin/bash"
+user = "_greetd"
+
+# logged in once at boot, without a password
+[initial_session]
+command = "env XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE /usr/lib/aarch64-linux-gnu/libexec/plasma-dbus-run-session-if-needed /usr/bin/startplasmamobile"
+user = "$USERNAME"
+S
+    # screen scale, and never switch the panel off: it does not come back
+    install -d "$R/home/$USERNAME/.config"
+    install -m 644 "$PLASMA"/* "$R/home/$USERNAME/.config/"
+    chroot "$R" chown -R "$USERNAME:$USERNAME" "/home/$USERNAME/.config"
+    chroot "$R" systemctl enable greetd
 fi
 
 chroot "$R" systemctl enable usb-gadget grow-root ssh NetworkManager

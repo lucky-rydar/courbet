@@ -43,3 +43,23 @@ userspace:
   name: debian-trixie
   packages:          # extra packages to install
     - wireless-regdb # radio regulatory database; without it 5 GHz is limited
+    # Plasma Mobile; remove these lines for a system without a desktop
+    - plasma-mobile
+    - maliit-keyboard
+    - plasma-settings
+    - qmlkonsole
+    - angelfish
+    - greetd
+    # only "recommended" by Debian, but the shell needs or misses them
+    - kwin-wayland
+    - xwayland
+    - dbus-user-session
+    - libpam-systemd
+    - polkit-kde-agent-1
+    - qt6-wayland
+    - libgl1-mesa-dri
+    - libegl-mesa0
+    - fonts-noto-core
+    - upower
+    - pipewire-pulse
+    - wireplumber
