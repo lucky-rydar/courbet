@@ -29,6 +29,25 @@ to run from elsewhere.
 
 `courbet fetch -p debian` only downloads and patches the sources.
 Flash from another machine: `courbet flash -p debian --via user@host`.
+
+To replace only the kernel of a running phone, keeping its data:
+
+    courbet build -p debian --kernel-only
+    courbet flash -p debian --ssh user@phone
+
+The old boot partition is saved on the phone as `/var/backups/courbet-boot.img`.
+If the new kernel does not start, flash a `boot.img` that worked with
+`fastboot flash boot`.
+
+### Battery charge limit
+
+The kernel stops charging at 80 % and starts again below 75 %; the phone keeps
+running from the cable. To change it until the next reboot (100 turns it off):
+
+    echo 90 | sudo tee /sys/class/power_supply/qcom_qg/charge_control_end_threshold
+
+The percent is estimated from the battery voltage, so it is approximate. While
+the phone is off, nothing holds the limit.
 `-V` shows the full output of each step; logs are always saved in `out/<profile>/logs/`.
 
 ## Your own profile

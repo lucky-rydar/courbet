@@ -2,6 +2,8 @@
 import shlex
 import shutil
 import subprocess
+import tarfile
+import tempfile
 from pathlib import Path
 
 from .config import ConfigError, Profile
@@ -73,3 +75,58 @@ def flash(profile: Profile, runner: Runner, via: str | None, force: bool = False
     finally:
         subprocess.run([*ssh, f"rm -rf -- {shlex.quote(work)}"], capture_output=True)
         console.print(f"[dim]removed {work} on {via}[/]")
+
+
+# Runs as root on the phone, from the folder holding boot.img and modules.tar.
+UPDATE = """#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+grep -q xiaomi,courbet /proc/device-tree/compatible || {{ echo "this is not a courbet" >&2; exit 1; }}
+boot=$(readlink -f /dev/disk/by-partlabel/boot)
+[ -b "$boot" ] || {{ echo "no boot partition" >&2; exit 1; }}
+mkdir -p /var/backups
+dd if="$boot" of=/var/backups/courbet-boot.img bs=4M conv=fsync
+
+tar -xf modules.tar
+for new in modules/*; do
+    old=/usr/lib/modules/$(basename "$new")
+    rm -rf "$old.new" "$old.old"
+    cp -r "$new" "$old.new"
+    chown -R root:root "$old.new"
+    [ ! -d "$old" ] || mv "$old" "$old.old"
+    mv "$old.new" "$old"
+    depmod "$(basename "$new")"
+done
+
+dd if=boot.img of="$boot" bs=4M conv=fsync
+sync
+echo 3 > /proc/sys/vm/drop_caches
+cmp -n {size} boot.img "$boot"
+systemctl reboot
+"""
+
+
+def update(profile: Profile, runner: Runner, host: str, password: str) -> None:
+    """Replace the kernel and modules of a running phone; its data stays."""
+    boot, modules = profile.out / "boot.img", profile.out / "modroot" / "lib" / "modules"
+    if not boot.is_file() or not modules.is_dir():
+        raise ConfigError(f"no built kernel; run `courbet build -p {profile.name} --kernel-only`")
+    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host]
+    made = subprocess.run([*ssh, "mktemp -d /var/tmp/courbet-update.XXXXXX"], capture_output=True, text=True)
+    if made.returncode != 0:
+        raise ConfigError(f"cannot log in to {host} with an SSH key: {made.stderr.strip()}")
+    work = made.stdout.strip()
+    try:
+        with tempfile.TemporaryDirectory(dir=profile.out) as tmp:
+            script, archive = Path(tmp) / "update.sh", Path(tmp) / "modules.tar"
+            script.write_text(UPDATE.format(size=boot.stat().st_size))
+            # "build" and "source" are links into the kernel tree on this machine
+            with tarfile.open(archive, "w") as tar:
+                tar.add(modules, "modules",
+                        filter=lambda m: None if m.issym() and Path(m.name).name in ("build", "source") else m)
+            runner.step("copy kernel", ["scp", "-o", "BatchMode=yes", boot, archive, script, f"{host}:{work}/"])
+        # the password goes through stdin only: not on a command line, not in a log
+        runner.step("write kernel and reboot", [*ssh, f"sudo -S -p '' sh {shlex.quote(work + '/update.sh')}"],
+                    input=password + "\n")
+    finally:
+        subprocess.run([*ssh, f"rm -rf -- {shlex.quote(work)}"], capture_output=True)

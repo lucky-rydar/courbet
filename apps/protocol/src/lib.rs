@@ -36,6 +36,16 @@ pub struct Battery {
     /// What the battery holds when full; 0 if unknown.
     pub capacity_mah: u32,
     pub celsius: f32,
+    /// Set when the kernel stops charging short of full.
+    #[serde(default)]
+    pub limit: Option<Limit>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Limit {
+    pub percent: i64,
+    /// Charging is switched off because the level has been reached.
+    pub holding: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]

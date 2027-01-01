@@ -136,16 +136,18 @@ NoInput = Annotated[bool, typer.Option("--no-input", help="Never ask questions."
 def build(profile: ProfileOpt,
           user: User = None, ssh_key: SshKey = None, wifi: Wifi = None, no_input: NoInput = False,
           jobs: Annotated[Optional[int], typer.Option("--jobs", "-j", help="Parallel compile jobs.")] = None,
+          kernel_only: Annotated[bool, typer.Option("--kernel-only", help="Stop after boot.img; no rootfs.")] = False,
           verbose: Verbose = False, directory: Directory = None):
     """Build the images: sources, kernel, boot.img, rootfs.img (needs sudo)."""
     apply(verbose, directory)
     p = state.load(profile)
-    settings = ask_provision(user, ssh_key, wifi, sys.stdin.isatty() and not no_input)
+    settings = None if kernel_only else ask_provision(user, ssh_key, wifi, sys.stdin.isatty() and not no_input)
     run = state.runner(p)
     sources.fetch_all(p, run)
     kernel.build(p, run, jobs)
     boot.build(p, run)
-    userspace.build(p, run, settings)
+    if not kernel_only:
+        userspace.build(p, run, settings)
     console.print(f"[bold]Images are in {p.out}[/]")
 
 
@@ -154,10 +156,19 @@ def flash(profile: ProfileOpt,
           via: Annotated[Optional[str], typer.Option(help="Flash from another machine: user@host.")] = None,
           yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
           force: Annotated[bool, typer.Option(help="Do not check that the device is a courbet.")] = False,
+          ssh: Annotated[Optional[str], typer.Option(help="Only replace the kernel of a running phone, "
+                                                          "user@address. Keeps its data.")] = None,
           verbose: Verbose = False, directory: Directory = None):
-    """Write the images to a phone in fastboot mode. [red]Erases its data.[/]"""
+    """Write the images to a phone in fastboot mode. [red]Erases its data[/] (not with --ssh)."""
     apply(verbose, directory)
     p = state.load(profile)
+    if ssh:
+        if via or force:
+            raise config.ConfigError("--ssh does not use fastboot: drop --via and --force")
+        if not yes and not typer.confirm(f"Replace the kernel on {ssh} and reboot it?"):
+            raise typer.Abort()
+        flashing.update(p, state.runner(p), ssh, ask_sudo_password())
+        return
     for name, path in flashing.images(p).items():
         console.print(f"  {name:7} {path}  [dim]{datetime.fromtimestamp(path.stat().st_mtime):%F %R}[/]")
     console.print(f"  through {via or 'this machine'}")
@@ -167,6 +178,14 @@ def flash(profile: ProfileOpt,
 
 
 # ---- apps on the running phone ------------------------------------------------
+
+def ask_sudo_password() -> str:
+    if password := apps.sudo_password(state.root):
+        return password
+    if not sys.stdin.isatty():
+        raise config.ConfigError("put SUDO_PASSWORD=... in .env")
+    return typer.prompt("sudo password on the phone", hide_input=True)
+
 
 def apps_runner() -> Runner:
     return Runner(state.verbose, state.root / "out" / "apps" / "logs")
@@ -186,11 +205,7 @@ def apps_install(host: Annotated[str, typer.Option(help="The phone: user@address
     """Build, copy to the phone and install. The sudo password: SUDO_PASSWORD in .env, or asked."""
     apply(verbose, directory)
     run = apps_runner()
-    password = apps.sudo_password(state.root)
-    if not password:
-        if not sys.stdin.isatty():
-            raise config.ConfigError("put SUDO_PASSWORD=... in .env")
-        password = typer.prompt("sudo password on the phone", hide_input=True)
+    password = ask_sudo_password()
     packages = apps.build(state.root, run)
     apps.install(packages, run, host, password)
     console.print(f"[bold]installed on {host}[/]: {', '.join(p.name.split('_')[0] for p in packages)}")

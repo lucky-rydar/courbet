@@ -1,10 +1,11 @@
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from courbet import apps, ask, config, sources, ui, userspace
+from courbet import apps, ask, config, flash, sources, ui, userspace
 from courbet.cli import app
 
 
@@ -185,3 +186,31 @@ def test_password_never_appears_on_a_command_line(tmp_path, monkeypatch):
 def test_runner_passes_input_without_logging_it(tmp_path):
     ui.Runner(log_dir=tmp_path).step("read", ["sh", "-c", "read x; echo got ${#x}"], input="secret\n")
     assert (tmp_path / "read.log").read_text() == "got 6\n"
+
+
+def test_update_of_a_running_phone_keeps_a_backup_and_checks_the_device(tmp_path, monkeypatch):
+    profile = config.load_profile(workspace(tmp_path), "debian")
+    (profile.out / "modroot" / "lib" / "modules" / "6.1").mkdir(parents=True)
+    (profile.out / "boot.img").write_bytes(b"ANDROID!")
+    commands, inputs, scripts = [], [], []
+
+    def run(cmd, **kwargs):
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="/tmp/w\n", stderr="")
+
+    class FakeRunner:
+        def step(self, title, cmd, input=None):
+            commands.append([str(c) for c in cmd])
+            inputs.append(input)
+            scripts.extend(Path(c).read_text() for c in map(str, cmd) if c.endswith("update.sh") and Path(c).is_file())
+
+    monkeypatch.setattr(flash.subprocess, "run", run)
+    flash.update(profile, FakeRunner(), "u@h", "hunter2secret")
+
+    assert "hunter2secret" not in str(commands) and "hunter2secret\n" in inputs
+    script, = scripts
+    backup = script.index("of=/var/backups/courbet-boot.img")
+    write = script.index('of="$boot"')
+    assert script.index("xiaomi,courbet") < backup < write < script.index("cmp ")
+    assert "userdata" not in script
+    assert commands[-1][-1] == "rm -rf -- /tmp/w"

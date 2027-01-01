@@ -1,0 +1,9 @@
+
+// Appended to sm7150-xiaomi-courbet.dts: stop charging the battery at 80 %.
+&pm6150_lsid0 {
+	charger@1000 {
+		compatible = "qcom,pm6150-charge-limit";
+		reg = <0x1000>;
+		power-supplies = <&pm6150_qgauge>;
+	};
+};

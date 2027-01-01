@@ -109,7 +109,7 @@ pub fn status(atlas: &Atlas, status: &Status) -> Vec<Quad> {
     page.bar(2, "DISK", disk, load_color(disk), &value);
 
     if let Some(b) = &status.battery {
-        let value = format!("{} %  {}", b.percent, render::direction(b.current_ma));
+        let value = format!("{} %  {}", b.percent, render::state(b));
         page.bar(3, "BATT", b.percent as f32 / 100.0, charge_color(b.percent), &value);
         let mut details = format!("{}  {:.1} C", render::power(b), b.celsius);
         if let Some(rate) = render::rate(b) {
@@ -140,7 +140,7 @@ pub(crate) mod tests {
             cpu_percent: Some(25.0),
             memory: Usage { used: 612 << 20, total: 5475 << 20 },
             disk: Usage { used: 38 << 30, total: 105 << 30 },
-            battery: Some(Battery { percent: 74, current_ma: 159, volts: 4.16, capacity_mah: 4111, celsius: 29.2 }),
+            battery: Some(Battery { percent: 74, current_ma: 159, volts: 4.16, capacity_mah: 4111, celsius: 29.2, limit: None }),
             addresses: vec![Address { interface: "wlan0".into(), ip: "192.0.2.5".into() }],
             failed_units: Some(0),
         }
@@ -164,7 +164,7 @@ pub(crate) mod tests {
         let atlas = Atlas::load().unwrap();
         let mut full = sample();
         full.uptime_seconds = 999 * 86400;
-        full.battery = Some(Battery { percent: 100, current_ma: -2000, volts: 4.4, capacity_mah: 4111, celsius: 45.5 });
+        full.battery = Some(Battery { percent: 100, current_ma: -2000, volts: 4.4, capacity_mah: 4111, celsius: 45.5, limit: None });
         full.disk = Usage { used: 999 << 30, total: 999 << 30 };
         for q in status(&atlas, &full) {
             let [x, y, w, h] = q.rect;

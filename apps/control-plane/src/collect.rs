@@ -2,7 +2,7 @@
 
 use std::{collections::VecDeque, fs, path::Path};
 
-use protocol::{Address, Battery, Status, Usage};
+use protocol::{Address, Battery, Limit, Status, Usage};
 
 fn read(root: &Path, path: &str) -> String {
     fs::read_to_string(root.join(path)).unwrap_or_default().trim().to_string()
@@ -63,6 +63,13 @@ impl Recent {
     }
 }
 
+fn limit(uevent: &str) -> Option<Limit> {
+    let percent = supply_value(uevent, "CHARGE_CONTROL_END_THRESHOLD").filter(|p| *p < 100)?;
+    // uevent carries only the current behaviour, unlike the sysfs file with its list
+    let holding = uevent.lines().any(|l| l == "POWER_SUPPLY_CHARGE_BEHAVIOUR=inhibit-charge");
+    Some(Limit { percent, holding })
+}
+
 fn battery(uevent: &str, smoothed_ma: Option<i64>) -> Option<Battery> {
     let value = |key| supply_value(uevent, key);
     Some(Battery {
@@ -74,6 +81,7 @@ fn battery(uevent: &str, smoothed_ma: Option<i64>) -> Option<Battery> {
         volts: value("VOLTAGE_NOW")? as f32 / 1e6,
         capacity_mah: value("CHARGE_FULL").filter(|c| *c > 0).unwrap_or(0) as u32 / 1000,
         celsius: value("TEMP")? as f32 / 10.0,
+        limit: limit(uevent),
     })
 }
 
@@ -159,7 +167,7 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
         assert_eq!((s.hostname.as_str(), s.uptime_seconds, s.load), ("courbet", 8100, [1.5, 1.0, 0.5]));
         assert_eq!(s.memory, Usage { used: 400 * 1024, total: 1000 * 1024 });
-        assert_eq!(s.battery, Some(Battery { percent: 76, current_ma: 163, volts: 4.1, capacity_mah: 4111, celsius: 27.6 }));
+        assert_eq!(s.battery, Some(Battery { percent: 76, current_ma: 163, volts: 4.1, capacity_mah: 4111, celsius: 27.6, limit: None }));
         assert_eq!(s.failed_units, Some(2));
         assert_eq!(s.cpu_percent, Some(12.5));
     }
@@ -171,6 +179,16 @@ mod tests {
         // 100 more ticks: 30 busy, 60 idle, 10 waiting for the disk
         assert_eq!(cpu.update("cpu  120 0 110 860 10 0 0 0 0 0\n"), Some(30.0));
         assert_eq!(cpu.update(""), None);
+    }
+
+    #[test]
+    fn a_charge_limit_is_reported_with_whether_it_holds() {
+        let uevent = "POWER_SUPPLY_CAPACITY=81\nPOWER_SUPPLY_CURRENT_NOW=0\nPOWER_SUPPLY_VOLTAGE_NOW=4190000\nPOWER_SUPPLY_TEMP=270\nPOWER_SUPPLY_CHARGE_CONTROL_END_THRESHOLD=80\n";
+        let holding = |behaviour: &str| battery(&format!("{uevent}POWER_SUPPLY_CHARGE_BEHAVIOUR={behaviour}\n"), None).unwrap().limit;
+        assert_eq!(holding("auto"), Some(Limit { percent: 80, holding: false }));
+        assert_eq!(holding("inhibit-charge"), Some(Limit { percent: 80, holding: true }));
+        let off = uevent.replace("THRESHOLD=80", "THRESHOLD=100");
+        assert_eq!(battery(&off, None).unwrap().limit, None);
     }
 
     #[test]

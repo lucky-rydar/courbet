@@ -25,6 +25,7 @@ kernel:
     - mainline-courbet:patches/*.patch
     - patches/qg-battery-status.patch
     - patches/courbet-touch.patch   # FocalTech FT3658 touchscreen driver (panel 42_02_0b variant)
+    - patches/courbet-charge-limit.patch   # stop charging at 80 %
   exclude:
     - courbet-goodix-spi-mode2-debug.patch   # debug only, does not apply
     - courbet-goodix-gt9897.patch            # this phone has a FocalTech chip instead
@@ -32,6 +33,7 @@ kernel:
   append:            # files appended to files of the kernel tree
     arch/arm64/boot/dts/qcom/sm7150-xiaomi-courbet.dts:
       - mainline-courbet:patches/courbet-usb-peripheral.dtsi
+      - dts/courbet-charge-limit.dtsi
 
 firmware: firmware-xiaomi-courbet:lib/firmware
 
