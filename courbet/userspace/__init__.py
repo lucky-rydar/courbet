@@ -87,7 +87,7 @@ def build(profile: Profile, runner: Runner, provision: Provision) -> Path:
                 raise ConfigError("sudo was refused")
         env = {
             "ROOTFS": profile.out / "rootfs", "IMAGE": image, "STAGE": stage,
-            "OVERLAY": HERE / "overlay", "PLASMA": HERE / "plasma", "MODULES": modules, "FIRMWARE": firmware or "",
+            "OVERLAY": HERE / "overlay", "MODULES": modules, "FIRMWARE": firmware or "",
             "RELEASE": release, "USERNAME": provision.user,
             "PACKAGES": " ".join(profile.userspace.packages),
             "OWNER": f"{os.getuid()}:{os.getgid()}",
