@@ -45,6 +45,10 @@ put this in `profiles/mine/profile.yaml`:
     sources:
       linux: { path: ~/dev/linux }
 
+## Apps on the phone
+
+See [apps/](apps/README.md): `courbet apps install --host user@address`.
+
 ## local.yaml
 
 Optional personal settings in the directory you run from, written by `courbet create-local`.

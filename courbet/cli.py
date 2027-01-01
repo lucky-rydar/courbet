@@ -11,7 +11,7 @@ import typer
 from rich.table import Table
 from rich.text import Text
 
-from . import __version__, ask, boot, config, flash as flashing, kernel, sources, userspace
+from . import __version__, apps, ask, boot, config, flash as flashing, kernel, sources, userspace
 from .ui import Runner, StepFailed, console
 
 CONTEXT = {"help_option_names": ["-h", "--help"]}
@@ -25,8 +25,9 @@ app = typer.Typer(help="Build Linux for the Xiaomi Mi 11 Lite 4G (courbet) and f
                   no_args_is_help=True, context_settings=CONTEXT, rich_markup_mode="rich",
                   pretty_exceptions_enable=False)
 profile_app = group("Profiles: what gets built and from which sources.")
+apps_app = group("The apps in ./apps that run on the phone.")
 
-BUILD, SETUP = "Build and flash", "Setup"
+BUILD, PHONE, SETUP = "Build and flash", "Running phone", "Setup"
 
 
 class State:
@@ -165,6 +166,36 @@ def flash(profile: ProfileOpt,
     flashing.flash(p, state.runner(p), via, force)
 
 
+# ---- apps on the running phone ------------------------------------------------
+
+def apps_runner() -> Runner:
+    return Runner(state.verbose, state.root / "out" / "apps" / "logs")
+
+
+@apps_app.command("build")
+def apps_build(verbose: Verbose = False, directory: Directory = None):
+    """Build the Debian packages."""
+    apply(verbose, directory)
+    for package in apps.build(state.root, apps_runner()):
+        console.print(f"[bold]{package}[/]")
+
+
+@apps_app.command("install")
+def apps_install(host: Annotated[str, typer.Option(help="The phone: user@address.", show_default=False)],
+                 verbose: Verbose = False, directory: Directory = None):
+    """Build, copy to the phone and install. The sudo password: SUDO_PASSWORD in .env, or asked."""
+    apply(verbose, directory)
+    run = apps_runner()
+    password = apps.sudo_password(state.root)
+    if not password:
+        if not sys.stdin.isatty():
+            raise config.ConfigError("put SUDO_PASSWORD=... in .env")
+        password = typer.prompt("sudo password on the phone", hide_input=True)
+    packages = apps.build(state.root, run)
+    apps.install(packages, run, host, password)
+    console.print(f"[bold]installed on {host}[/]: {', '.join(p.name.split('_')[0] for p in packages)}")
+
+
 # ---- project -----------------------------------------------------------------
 
 @profile_app.command("list")
@@ -243,6 +274,7 @@ def doctor():
         raise typer.Exit(1)
 
 
+app.add_typer(apps_app, name="apps", rich_help_panel=PHONE)
 app.add_typer(profile_app, name="profile", rich_help_panel=SETUP)
 
 

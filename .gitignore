@@ -4,3 +4,5 @@
 /local.yaml
 __pycache__/
 *.egg-info/
+# sudo password of the phone, read by `courbet apps install`
+/.env

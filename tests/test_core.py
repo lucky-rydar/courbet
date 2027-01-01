@@ -4,7 +4,7 @@ import subprocess
 import pytest
 from typer.testing import CliRunner
 
-from courbet import ask, config, sources, ui, userspace
+from courbet import apps, ask, config, sources, ui, userspace
 from courbet.cli import app
 
 
@@ -154,3 +154,34 @@ def test_a_profile_can_swap_in_a_local_kernel(tmp_path):
 def test_build_has_no_flags_that_override_the_profile():
     result = CliRunner().invoke(app, ["build", "-p", "debian", "--source", "x"])
     assert result.exit_code == 2 and "No such option" in result.output
+
+
+def test_sudo_password_is_read_as_plain_text(tmp_path, monkeypatch):
+    monkeypatch.delenv("SUDO_PASSWORD", raising=False)
+    assert apps.sudo_password(tmp_path) is None
+    (tmp_path / ".env").write_text("# c\nSUDO_PASSWORD=a b$(x)='#\n")
+    assert apps.sudo_password(tmp_path) == "a b$(x)='#"
+
+
+def test_password_never_appears_on_a_command_line(tmp_path, monkeypatch):
+    commands, inputs = [], []
+
+    def run(cmd, **kwargs):
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="/tmp/w\n", stderr="")
+
+    class FakeRunner:
+        def step(self, title, cmd, input=None):
+            commands.append(cmd)
+            inputs.append(input)
+
+    monkeypatch.setattr(apps.subprocess, "run", run)
+    apps.install([tmp_path / "a.deb"], FakeRunner(), "u@h", "hunter2secret")
+    assert "hunter2secret" not in str(commands)
+    assert inputs == [None, "hunter2secret\n"]
+    assert commands[-1][-1] == "rm -rf -- /tmp/w"
+
+
+def test_runner_passes_input_without_logging_it(tmp_path):
+    ui.Runner(log_dir=tmp_path).step("read", ["sh", "-c", "read x; echo got ${#x}"], input="secret\n")
+    assert (tmp_path / "read.log").read_text() == "got 6\n"

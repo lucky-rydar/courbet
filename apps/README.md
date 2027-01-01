@@ -10,6 +10,8 @@
 Needs `rustup target add aarch64-unknown-linux-gnu`, `cargo install cargo-deb` and
 `gcc-aarch64-linux-gnu`.
 
-    make -C apps debs
-    scp out/apps/debian/*.deb phone:
-    ssh -t phone 'sudo apt install ./control-plane_*.deb ./glance_*.deb'
+    courbet apps install --host user@172.16.42.1
+
+From the repository directory. It builds the packages, copies and installs them. The phone's
+sudo password is asked for, or read from `SUDO_PASSWORD=...` in `.env` (plain text on your
+machine, not committed).

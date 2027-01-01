@@ -55,7 +55,8 @@ class Runner:
     def __init__(self, verbose: bool = False, log_dir: Path | None = None, height: int = 8):
         self.verbose, self.log_dir, self.height = verbose, log_dir, height
 
-    def step(self, title: str, cmd: list, *, cwd=None, env=None) -> None:
+    def step(self, title: str, cmd: list, *, cwd=None, env=None, input: str | None = None) -> None:
+        """`input` is written to the command's stdin and never shown or logged."""
         cmd = [str(c) for c in cmd]
         log = None
         if self.log_dir:
@@ -65,8 +66,14 @@ class Runner:
         everything = deque(maxlen=40)
         out = log.open("w") if log else None
         try:
-            proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+            proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if input is not None:
+                try:
+                    proc.stdin.write(input.encode())
+                    proc.stdin.close()
+                except BrokenPipeError:
+                    pass
         except OSError as e:
             raise StepFailed(f"{title}: cannot run {cmd[0]}: {e.strerror}")
         live = None
