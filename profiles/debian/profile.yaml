@@ -39,4 +39,5 @@ boot:
 
 userspace:
   name: debian-trixie
-  packages: []       # extra packages to install
+  packages:          # extra packages to install
+    - wireless-regdb # radio regulatory database; without it 5 GHz is limited
