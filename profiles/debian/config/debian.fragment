@@ -24,3 +24,6 @@ CONFIG_USB_CONFIGFS_NCM=y
 CONFIG_BATTERY_QCOM_QG=y
 # console on the phone screen can be turned to landscape
 CONFIG_FRAMEBUFFER_CONSOLE_ROTATION=y
+
+# touch panel of the 42_02_0b variant
+CONFIG_TOUCHSCREEN_FOCALTECH_FT3658_SPI=y

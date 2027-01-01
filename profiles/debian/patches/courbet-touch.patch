@@ -1,0 +1,305 @@
+--- a/arch/arm64/boot/dts/qcom/sm7150-xiaomi-courbet.dts	2027-01-01 13:59:33.610616512 +0200
++++ b/arch/arm64/boot/dts/qcom/sm7150-xiaomi-courbet.dts	2027-01-01 13:59:33.616698037 +0200
+@@ -21,6 +21,25 @@
+ 
+ 	qcom,board-id = <45 0>;
+ 
++	/* Touch panel rails, from the Android device tree of courbet. */
++	touch_vddio_vreg: regulator-touch-vddio {
++		compatible = "regulator-fixed";
++		regulator-name = "touch_vddio_vreg";
++		gpio = <&tlmm 72 GPIO_ACTIVE_HIGH>;
++		startup-delay-us = <4000>;
++		enable-active-high;
++	};
++
++	touch_vddv_vreg: regulator-touch-vddv {
++		compatible = "regulator-fixed";
++		regulator-name = "touch_vddv_vreg";
++		/* the switch on gpio21 is fed by PM6150L L11, which must be on */
++		vin-supply = <&vreg_l11c_3p3>;
++		gpio = <&tlmm 21 GPIO_ACTIVE_HIGH>;
++		startup-delay-us = <4000>;
++		enable-active-high;
++	};
++
+ 	reserved-memory {
+ 		tz_mem: trust-zone@86200000 {
+ 			reg = <0x0 0x86200000 0x0 0x4900000>;
+@@ -135,7 +154,26 @@
+ 	clock-frequency = <8000000>;
+ 	status = "okay";
+ 
+-	/* xiaomi,spits (spi ts) @ 0 */
++	/* the panel 42_02_0b variant; others have a Goodix GT9897 here */
++	touchscreen@0 {
++		compatible = "focaltech,ft3658";
++		reg = <0>;
++		spi-max-frequency = <8000000>;
++
++		interrupt-parent = <&tlmm>;
++		interrupts = <9 IRQ_TYPE_EDGE_FALLING>;
++		reset-gpios = <&tlmm 8 GPIO_ACTIVE_LOW>;
++
++		pinctrl-0 = <&ts_int_active &ts_reset_active>;
++		pinctrl-1 = <&ts_int_suspend &ts_reset_suspend>;
++		pinctrl-names = "default", "sleep";
++
++		vddio-supply = <&touch_vddio_vreg>;
++		avdd-supply = <&touch_vddv_vreg>;
++
++		touchscreen-size-x = <1080>;
++		touchscreen-size-y = <2400>;
++	};
+ };
+ 
+ &spi8 {
+--- a/drivers/input/touchscreen/Kconfig	2027-01-01 13:59:33.610780131 +0200
++++ b/drivers/input/touchscreen/Kconfig	2027-01-01 13:59:33.616576387 +0200
+@@ -321,6 +321,14 @@
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called dynapro.
+ 
++config TOUCHSCREEN_FOCALTECH_FT3658_SPI
++	tristate "FocalTech FT3658 SPI touchscreen"
++	depends on SPI_MASTER
++	depends on GPIOLIB || COMPILE_TEST
++	select CRC_CCITT
++	help
++	  Say Y for the FocalTech touchscreen of the Xiaomi Mi 11 Lite 4G.
++
+ config TOUCHSCREEN_HAMPSHIRE
+ 	tristate "Hampshire serial touchscreen"
+ 	select SERIO
+--- a/drivers/input/touchscreen/Makefile	2027-01-01 13:59:33.610905758 +0200
++++ b/drivers/input/touchscreen/Makefile	2027-01-01 13:59:33.616638514 +0200
+@@ -122,3 +122,4 @@
+ obj-$(CONFIG_TOUCHSCREEN_ZINITIX)	+= zinitix.o
+ obj-$(CONFIG_TOUCHSCREEN_HIMAX_HX83112B)	+= himax_hx83112b.o
+ obj-$(CONFIG_TOUCHSCREEN_ST_FTS_V521)	+= fts521/
++obj-$(CONFIG_TOUCHSCREEN_FOCALTECH_FT3658_SPI)	+= focaltech_ft3658_spi.o
+--- /dev/null	2026-12-31 20:36:17.027752882 +0200
++++ b/drivers/input/touchscreen/focaltech_ft3658_spi.c	2027-01-01 13:59:14.302997922 +0200
+@@ -0,0 +1,222 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * FocalTech FT3658 touchscreen on SPI, as found in the Xiaomi Mi 11 Lite 4G.
++ *
++ * Only what is needed to get touches out of a controller that already has its
++ * firmware. The framing follows Xiaomi's GPL driver (focaltech_spi).
++ */
++
++#include <linux/crc-ccitt.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/input.h>
++#include <linux/input/mt.h>
++#include <linux/input/touchscreen.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/regulator/consumer.h>
++#include <linux/spi/spi.h>
++#include <linux/unaligned.h>
++
++#define FT3658_REG_POINTS	0x01
++#define FT3658_REG_ID_LOW	0x9f
++#define FT3658_REG_ID_HIGH	0xa3
++#define FT3658_CHIP_ID		0x5652
++
++#define FT3658_READ_WITH_CRC	0xa0
++#define FT3658_STATUS_ERROR	0xa0
++#define FT3658_HEADER		7	/* command, control, length, 3 dummy */
++#define FT3658_CRC		2
++
++#define FT3658_MAX_FINGERS	10
++#define FT3658_POINT		6
++/* one unused byte, the number of points, then the points */
++#define FT3658_REPORT		(2 + FT3658_MAX_FINGERS * FT3658_POINT)
++#define FT3658_BUF		(FT3658_HEADER + FT3658_REPORT + FT3658_CRC)
++
++#define FT3658_EVENT_UP		1
++
++struct ft3658 {
++	struct spi_device *spi;
++	struct input_dev *input;
++	struct touchscreen_properties prop;
++	struct gpio_desc *reset;
++	/* full duplex buffers, used from probe and then only the irq thread */
++	u8 tx[FT3658_BUF] __aligned(ARCH_DMA_MINALIGN);
++	u8 rx[FT3658_BUF] __aligned(ARCH_DMA_MINALIGN);
++};
++
++static int ft3658_read(struct ft3658 *ts, u8 reg, u8 *data, size_t len)
++{
++	size_t total = FT3658_HEADER + len + FT3658_CRC;
++	struct spi_transfer xfer = {
++		.tx_buf = ts->tx,
++		.rx_buf = ts->rx,
++		.len = total,
++	};
++	const u8 *payload = ts->rx + FT3658_HEADER;
++	int error;
++
++	memset(ts->tx, 0, total);
++	ts->tx[0] = reg;
++	ts->tx[1] = FT3658_READ_WITH_CRC;
++	put_unaligned_be16(len, &ts->tx[2]);
++
++	error = spi_sync_transfer(ts->spi, &xfer, 1);
++	usleep_range(150, 200);	/* the chip wants a pause between frames */
++	if (error)
++		return error;
++
++	if (ts->rx[3] & FT3658_STATUS_ERROR)
++		return -EIO;
++
++	if (crc_ccitt(0xffff, payload, len) != get_unaligned_le16(payload + len))
++		return -EBADMSG;
++
++	memcpy(data, payload, len);
++	return 0;
++}
++
++static irqreturn_t ft3658_irq(int irq, void *context)
++{
++	struct ft3658 *ts = context;
++	u8 report[FT3658_REPORT];
++	int i;
++
++	if (ft3658_read(ts, FT3658_REG_POINTS, report, sizeof(report)))
++		return IRQ_HANDLED;
++
++	if ((report[1] & 0x0f) > FT3658_MAX_FINGERS)
++		return IRQ_HANDLED;
++
++	for (i = 0; i < FT3658_MAX_FINGERS; i++) {
++		const u8 *p = &report[2 + i * FT3658_POINT];
++		unsigned int event = p[0] >> 6;
++		unsigned int id = p[2] >> 4;
++
++		if (id >= FT3658_MAX_FINGERS)
++			break;
++		if (event == FT3658_EVENT_UP)
++			continue;	/* slots not reported are released */
++
++		input_mt_slot(ts->input, id);
++		input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, true);
++		touchscreen_report_pos(ts->input, &ts->prop,
++				       get_unaligned_be16(&p[0]) & 0x0fff,
++				       get_unaligned_be16(&p[2]) & 0x0fff, true);
++		input_report_abs(ts->input, ABS_MT_TOUCH_MAJOR, p[5] >> 4);
++	}
++
++	input_mt_sync_frame(ts->input);
++	input_sync(ts->input);
++
++	return IRQ_HANDLED;
++}
++
++static void ft3658_power_off(void *context)
++{
++	struct ft3658 *ts = context;
++
++	gpiod_set_value_cansleep(ts->reset, 1);
++}
++
++static int ft3658_probe(struct spi_device *spi)
++{
++	struct device *dev = &spi->dev;
++	struct ft3658 *ts;
++	u8 id_high, id_low;
++	int error;
++
++	if (!spi->irq)
++		return dev_err_probe(dev, -EINVAL, "no interrupt\n");
++
++	spi->mode = SPI_MODE_0;
++	spi->bits_per_word = 8;
++	error = spi_setup(spi);
++	if (error)
++		return error;
++
++	ts = devm_kzalloc(dev, sizeof(*ts), GFP_KERNEL);
++	if (!ts)
++		return -ENOMEM;
++	ts->spi = spi;
++
++	/* asserted while the supplies come up */
++	ts->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(ts->reset))
++		return dev_err_probe(dev, PTR_ERR(ts->reset), "reset gpio\n");
++
++	error = devm_regulator_get_enable(dev, "vddio");
++	if (error)
++		return dev_err_probe(dev, error, "vddio\n");
++	usleep_range(3000, 3100);
++
++	error = devm_regulator_get_enable(dev, "avdd");
++	if (error)
++		return dev_err_probe(dev, error, "avdd\n");
++	usleep_range(15000, 15100);
++
++	gpiod_set_value_cansleep(ts->reset, 0);
++	error = devm_add_action_or_reset(dev, ft3658_power_off, ts);
++	if (error)
++		return error;
++	msleep(200);	/* firmware start */
++
++	error = ft3658_read(ts, FT3658_REG_ID_HIGH, &id_high, 1);
++	if (!error)
++		error = ft3658_read(ts, FT3658_REG_ID_LOW, &id_low, 1);
++	if (error)
++		return dev_err_probe(dev, error, "the chip does not answer\n");
++	if ((id_high << 8 | id_low) != FT3658_CHIP_ID)
++		return dev_err_probe(dev, -ENODEV, "unknown chip %02x%02x\n",
++				     id_high, id_low);
++
++	ts->input = devm_input_allocate_device(dev);
++	if (!ts->input)
++		return -ENOMEM;
++	ts->input->name = "FocalTech FT3658";
++	ts->input->id.bustype = BUS_SPI;
++
++	input_set_abs_params(ts->input, ABS_MT_POSITION_X, 0, 1079, 0, 0);
++	input_set_abs_params(ts->input, ABS_MT_POSITION_Y, 0, 2399, 0, 0);
++	input_set_abs_params(ts->input, ABS_MT_TOUCH_MAJOR, 0, 15, 0, 0);
++	touchscreen_parse_properties(ts->input, true, &ts->prop);
++
++	error = input_mt_init_slots(ts->input, FT3658_MAX_FINGERS,
++				    INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
++	if (error)
++		return error;
++
++	error = input_register_device(ts->input);
++	if (error)
++		return error;
++
++	return devm_request_threaded_irq(dev, spi->irq, NULL, ft3658_irq,
++					 IRQF_ONESHOT, "ft3658", ts);
++}
++
++static const struct of_device_id ft3658_of_match[] = {
++	{ .compatible = "focaltech,ft3658" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, ft3658_of_match);
++
++static const struct spi_device_id ft3658_id[] = {
++	{ "ft3658" },
++	{ }
++};
++MODULE_DEVICE_TABLE(spi, ft3658_id);
++
++static struct spi_driver ft3658_driver = {
++	.driver = {
++		.name = "focaltech-ft3658",
++		.of_match_table = ft3658_of_match,
++	},
++	.probe = ft3658_probe,
++	.id_table = ft3658_id,
++};
++module_spi_driver(ft3658_driver);
++
++MODULE_DESCRIPTION("FocalTech FT3658 SPI touchscreen");
++MODULE_LICENSE("GPL");
