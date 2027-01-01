@@ -10,6 +10,30 @@ fn read(root: &Path, path: &str) -> String {
 
 const BATTERY: &str = "sys/class/power_supply/qcom_qg/uevent";
 
+/// Turns the ever growing counters of /proc/stat into a percentage.
+#[derive(Default)]
+pub struct Cpu {
+    last: Option<(u64, u64)>,
+}
+
+impl Cpu {
+    pub fn update(&mut self, stat: &str) -> Option<f32> {
+        // user nice system idle iowait irq softirq steal; guest time is already in user
+        let ticks: Vec<u64> = stat
+            .lines()
+            .find_map(|l| l.strip_prefix("cpu "))?
+            .split_whitespace()
+            .take(8)
+            .filter_map(|v| v.parse().ok())
+            .collect();
+        let total: u64 = ticks.iter().sum();
+        let busy = total - ticks.get(3)? - ticks.get(4)?;
+        let (old_total, old_busy) = self.last.replace((total, busy))?;
+        let passed = total.checked_sub(old_total).filter(|t| *t > 0)?;
+        Some(busy.saturating_sub(old_busy) as f32 * 100.0 / passed as f32)
+    }
+}
+
 fn supply_value(uevent: &str, key: &str) -> Option<i64> {
     uevent.lines().find_map(|l| l.strip_prefix("POWER_SUPPLY_")?.strip_prefix(key)?.strip_prefix('=')?.parse().ok())
 }
@@ -89,7 +113,12 @@ fn addresses() -> Vec<Address> {
         .collect()
 }
 
-pub fn status(root: &Path, failed_units: Option<u32>, smoothed_ma: Option<i64>) -> Status {
+pub fn status(
+    root: &Path,
+    failed_units: Option<u32>,
+    smoothed_ma: Option<i64>,
+    cpu_percent: Option<f32>,
+) -> Status {
     let first = |text: &str| text.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
     let loadavg = read(root, "proc/loadavg");
     let mut load = loadavg.split_whitespace().map(|v| v.parse().unwrap_or(0.0));
@@ -98,6 +127,7 @@ pub fn status(root: &Path, failed_units: Option<u32>, smoothed_ma: Option<i64>) 
         time: chrono::Local::now().format("%H:%M:%S").to_string(),
         uptime_seconds: first(&read(root, "proc/uptime")) as u64,
         load: std::array::from_fn(|_| load.next().unwrap_or(0.0)),
+        cpu_percent,
         memory: memory(&read(root, "proc/meminfo")),
         disk: disk(),
         battery: battery(&read(root, BATTERY), smoothed_ma),
@@ -125,12 +155,22 @@ mod tests {
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, text).unwrap();
         }
-        let s = status(&root, Some(2), None);
+        let s = status(&root, Some(2), None, Some(12.5));
         fs::remove_dir_all(&root).unwrap();
         assert_eq!((s.hostname.as_str(), s.uptime_seconds, s.load), ("courbet", 8100, [1.5, 1.0, 0.5]));
         assert_eq!(s.memory, Usage { used: 400 * 1024, total: 1000 * 1024 });
         assert_eq!(s.battery, Some(Battery { percent: 76, current_ma: 163, volts: 4.1, capacity_mah: 4111, celsius: 27.6 }));
         assert_eq!(s.failed_units, Some(2));
+        assert_eq!(s.cpu_percent, Some(12.5));
+    }
+
+    #[test]
+    fn cpu_usage_is_the_busy_share_since_the_last_reading() {
+        let mut cpu = Cpu::default();
+        assert_eq!(cpu.update("cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 1 2 3 4\n"), None);
+        // 100 more ticks: 30 busy, 60 idle, 10 waiting for the disk
+        assert_eq!(cpu.update("cpu  120 0 110 860 10 0 0 0 0 0\n"), Some(30.0));
+        assert_eq!(cpu.update(""), None);
     }
 
     #[test]

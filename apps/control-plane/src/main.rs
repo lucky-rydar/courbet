@@ -32,19 +32,24 @@ async fn main() -> std::io::Result<()> {
 
     let recent = Arc::new(Mutex::new(collect::Recent::default()));
     let samples = recent.clone();
+    let usage = Arc::new(Mutex::new(None));
+    let latest = usage.clone();
     tokio::spawn(async move {
+        let mut cpu = collect::Cpu::default();
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
             tick.tick().await;
             if let Some(ma) = collect::current_ma(Path::new("/")) {
                 samples.lock().unwrap().push(ma);
             }
+            let stat = std::fs::read_to_string("/proc/stat").unwrap_or_default();
+            *latest.lock().unwrap() = cpu.update(&stat);
         }
     });
 
     let source: server::Source = Arc::new(move || {
         let smoothed = recent.lock().unwrap().mean();
-        collect::status(Path::new("/"), *failed.lock().unwrap(), smoothed)
+        collect::status(Path::new("/"), *failed.lock().unwrap(), smoothed, *usage.lock().unwrap())
     });
     server::serve(listener, source).await;
     Ok(())

@@ -5,44 +5,63 @@ use protocol::{Battery, Status};
 /// Columns left empty so the text stays clear of the camera.
 const MARGIN: &str = "        ";
 
-fn gib(bytes: u64) -> f64 {
+pub fn gib(bytes: u64) -> f64 {
     bytes as f64 / (1u64 << 30) as f64
 }
 
 /// Currents this small are noise around zero.
 const IDLE_MA: i64 = 10;
 
-fn battery(b: &Battery) -> Vec<String> {
-    let direction = match b.current_ma {
+pub fn direction(current_ma: i64) -> &'static str {
+    match current_ma {
         ma if ma > IDLE_MA => "CHARGING",
         ma if ma < -IDLE_MA => "DISCHARGING",
         _ => "idle",
-    };
-    let watts = b.volts * b.current_ma as f32 / 1000.0;
-    let mut out = vec![
-        format!("battery  {}%  {direction}  {:.1} C", b.percent, b.celsius),
-        format!("power    {watts:+.2} W  ({:+} mA, {:.2} V)", b.current_ma, b.volts),
-    ];
-    if b.capacity_mah > 0 && b.current_ma.abs() > IDLE_MA {
-        let per_hour = b.current_ma as f32 * 100.0 / b.capacity_mah as f32;
-        let (left, end) = if per_hour > 0.0 { (100 - b.percent, "full") } else { (b.percent, "empty") };
-        let minutes = (left.max(0) as f32 / per_hour.abs() * 60.0) as u32;
-        out.push(format!("rate     {per_hour:+.1} %/h, {end} in {}h {:02}m", minutes / 60, minutes % 60));
     }
+}
+
+pub fn power(b: &Battery) -> String {
+    let watts = b.volts * b.current_ma as f32 / 1000.0;
+    format!("{watts:+.2} W  ({:+} mA, {:.2} V)", b.current_ma, b.volts)
+}
+
+/// How fast the charge changes and when that ends, if it can be told.
+pub fn rate(b: &Battery) -> Option<String> {
+    if b.capacity_mah == 0 || b.current_ma.abs() <= IDLE_MA {
+        return None;
+    }
+    let per_hour = b.current_ma as f32 * 100.0 / b.capacity_mah as f32;
+    let (left, end) = if per_hour > 0.0 { (100 - b.percent, "full") } else { (b.percent, "empty") };
+    let minutes = (left.max(0) as f32 / per_hour.abs() * 60.0) as u32;
+    Some(format!("{per_hour:+.1} %/h, {end} in {}h {:02}m", minutes / 60, minutes % 60))
+}
+
+pub fn uptime(up: u64) -> String {
+    format!("{}d {}h {:02}m {:02}s", up / 86400, up / 3600 % 24, up / 60 % 60, up % 60)
+}
+
+fn battery(b: &Battery) -> Vec<String> {
+    let mut out = vec![
+        format!("battery  {}%  {}  {:.1} C", b.percent, direction(b.current_ma), b.celsius),
+        format!("power    {}", power(b)),
+    ];
+    out.extend(rate(b).map(|r| format!("rate     {r}")));
     out
 }
 
 pub fn lines(status: &Status) -> Vec<String> {
-    let up = status.uptime_seconds;
     let mut out = vec![
         format!("{}   {}", status.hostname, status.time),
         String::new(),
-        format!("uptime   {}d {}h {:02}m {:02}s", up / 86400, up / 3600 % 24, up / 60 % 60, up % 60),
+        format!("uptime   {}", uptime(status.uptime_seconds)),
     ];
     if let Some(b) = &status.battery {
         out.extend(battery(b));
     }
     let [one, five, fifteen] = status.load;
+    if let Some(cpu) = status.cpu_percent {
+        out.push(format!("cpu      {cpu:.0} %"));
+    }
     out.push(format!("load     {one:.2} {five:.2} {fifteen:.2}"));
     out.push(format!("ram      {} / {} MiB", status.memory.used >> 20, status.memory.total >> 20));
     out.push(format!("disk     {:.1} / {:.1} GiB", gib(status.disk.used), gib(status.disk.total)));

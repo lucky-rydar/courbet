@@ -12,6 +12,8 @@ pub struct Status {
     pub time: String,
     pub uptime_seconds: u64,
     pub load: [f32; 3],
+    /// Share of all cores that was busy during the last second.
+    pub cpu_percent: Option<f32>,
     pub memory: Usage,
     pub disk: Usage,
     pub battery: Option<Battery>,
