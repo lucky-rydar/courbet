@@ -17,6 +17,9 @@ nix = { version = "0.29", features = ["fs", "net"] }
 maintainer = "courbet developers <noreply@localhost>"
 depends = "libc6"
 section = "admin"
-assets = [["target/release/control-plane", "usr/bin/", "755"]]
+assets = [
+    ["target/release/control-plane", "usr/bin/", "755"],
+    ["debian/control-plane.conf", "usr/lib/sysusers.d/control-plane.conf", "644"],
+]
 maintainer-scripts = "debian"
 systemd-units = { enable = true }

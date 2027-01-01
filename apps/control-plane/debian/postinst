@@ -1,0 +1,4 @@
+#!/bin/sh
+set -e
+# cargo-deb creates the user from sysusers.d here, before the service starts
+#DEBHELPER#

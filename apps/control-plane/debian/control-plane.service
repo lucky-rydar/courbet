@@ -3,7 +3,10 @@ Description=Phone control plane
 
 [Service]
 ExecStart=/usr/bin/control-plane
-DynamicUser=yes
+User=control-plane
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
 RuntimeDirectory=control-plane
 Restart=on-failure
 
