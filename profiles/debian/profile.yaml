@@ -34,7 +34,7 @@ kernel:
 firmware: firmware-xiaomi-courbet:lib/firmware
 
 boot:
-  cmdline: root=PARTLABEL=userdata rw rootwait console=tty0
+  cmdline: root=PARTLABEL=userdata rw rootwait console=tty0 fbcon=rotate:1 fbcon=font:TER16x32
   mkbootimg: mainline-courbet:scripts/mkbootimg.py
 
 userspace:

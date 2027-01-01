@@ -22,3 +22,5 @@ CONFIG_EXT4_FS=y
 # SSH over USB and battery
 CONFIG_USB_CONFIGFS_NCM=y
 CONFIG_BATTERY_QCOM_QG=y
+# console on the phone screen can be turned to landscape
+CONFIG_FRAMEBUFFER_CONSOLE_ROTATION=y
