@@ -1,6 +1,6 @@
 //! Read the state of the machine. Paths are taken relative to `root` so tests can fake it.
 
-use std::{fs, path::Path};
+use std::{collections::VecDeque, fs, path::Path};
 
 use protocol::{Address, Battery, Status, Usage};
 
@@ -8,13 +8,47 @@ fn read(root: &Path, path: &str) -> String {
     fs::read_to_string(root.join(path)).unwrap_or_default().trim().to_string()
 }
 
-fn battery(uevent: &str) -> Option<Battery> {
-    let value = |key: &str| -> Option<i64> {
-        uevent.lines().find_map(|l| l.strip_prefix("POWER_SUPPLY_")?.strip_prefix(key)?.strip_prefix('=')?.parse().ok())
-    };
+const BATTERY: &str = "sys/class/power_supply/qcom_qg/uevent";
+
+fn supply_value(uevent: &str, key: &str) -> Option<i64> {
+    uevent.lines().find_map(|l| l.strip_prefix("POWER_SUPPLY_")?.strip_prefix(key)?.strip_prefix('=')?.parse().ok())
+}
+
+/// The momentary current. The chip also offers an "average", but it is only
+/// refreshed every couple of minutes, so it lags behind a charger by that much.
+pub fn current_ma(root: &Path) -> Option<i64> {
+    Some(supply_value(&read(root, BATTERY), "CURRENT_NOW")? / 1000)
+}
+
+/// The last readings of the current, to smooth out the spikes.
+#[derive(Default)]
+pub struct Recent(VecDeque<i64>);
+
+impl Recent {
+    const SAMPLES: usize = 10;
+
+    pub fn push(&mut self, value: i64) {
+        if self.0.len() == Self::SAMPLES {
+            self.0.pop_front();
+        }
+        self.0.push_back(value);
+    }
+
+    pub fn mean(&self) -> Option<i64> {
+        (!self.0.is_empty()).then(|| self.0.iter().sum::<i64>() / self.0.len() as i64)
+    }
+}
+
+fn battery(uevent: &str, smoothed_ma: Option<i64>) -> Option<Battery> {
+    let value = |key| supply_value(uevent, key);
     Some(Battery {
         percent: value("CAPACITY")?,
-        current_ma: value("CURRENT_AVG")? / 1000,
+        current_ma: match smoothed_ma {
+            Some(ma) => ma,
+            None => value("CURRENT_NOW")? / 1000,
+        },
+        volts: value("VOLTAGE_NOW")? as f32 / 1e6,
+        capacity_mah: value("CHARGE_FULL").filter(|c| *c > 0).unwrap_or(0) as u32 / 1000,
         celsius: value("TEMP")? as f32 / 10.0,
     })
 }
@@ -55,7 +89,7 @@ fn addresses() -> Vec<Address> {
         .collect()
 }
 
-pub fn status(root: &Path, failed_units: Option<u32>) -> Status {
+pub fn status(root: &Path, failed_units: Option<u32>, smoothed_ma: Option<i64>) -> Status {
     let first = |text: &str| text.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
     let loadavg = read(root, "proc/loadavg");
     let mut load = loadavg.split_whitespace().map(|v| v.parse().unwrap_or(0.0));
@@ -66,7 +100,7 @@ pub fn status(root: &Path, failed_units: Option<u32>) -> Status {
         load: std::array::from_fn(|_| load.next().unwrap_or(0.0)),
         memory: memory(&read(root, "proc/meminfo")),
         disk: disk(),
-        battery: battery(&read(root, "sys/class/power_supply/qcom_qg/uevent")),
+        battery: battery(&read(root, BATTERY), smoothed_ma),
         addresses: addresses(),
         failed_units,
     }
@@ -85,22 +119,31 @@ mod tests {
             ("proc/loadavg", "1.50 1.00 0.50 1/200 99\n"),
             ("proc/meminfo", "MemTotal: 1000 kB\nMemFree: 1 kB\nMemAvailable: 600 kB\n"),
             ("sys/class/power_supply/qcom_qg/uevent",
-             "POWER_SUPPLY_CAPACITY=76\nPOWER_SUPPLY_CURRENT_AVG=-74615\nPOWER_SUPPLY_TEMP=276\n"),
+             "POWER_SUPPLY_CAPACITY=76\nPOWER_SUPPLY_CURRENT_AVG=-9000\nPOWER_SUPPLY_CURRENT_NOW=163000\nPOWER_SUPPLY_VOLTAGE_NOW=4100000\nPOWER_SUPPLY_CHARGE_FULL=4111000\nPOWER_SUPPLY_TEMP=276\n"),
         ] {
             let file = root.join(path);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, text).unwrap();
         }
-        let s = status(&root, Some(2));
+        let s = status(&root, Some(2), None);
         fs::remove_dir_all(&root).unwrap();
         assert_eq!((s.hostname.as_str(), s.uptime_seconds, s.load), ("courbet", 8100, [1.5, 1.0, 0.5]));
         assert_eq!(s.memory, Usage { used: 400 * 1024, total: 1000 * 1024 });
-        assert_eq!(s.battery, Some(Battery { percent: 76, current_ma: -74, celsius: 27.6 }));
+        assert_eq!(s.battery, Some(Battery { percent: 76, current_ma: 163, volts: 4.1, capacity_mah: 4111, celsius: 27.6 }));
         assert_eq!(s.failed_units, Some(2));
     }
 
     #[test]
     fn a_machine_without_a_battery_has_none() {
-        assert_eq!(battery(""), None);
+        assert_eq!(battery("", None), None);
+    }
+
+    #[test]
+    fn the_current_is_averaged_over_the_last_readings() {
+        let mut recent = Recent::default();
+        assert_eq!(recent.mean(), None);
+        recent.push(1000);
+        (0..Recent::SAMPLES).for_each(|_| recent.push(-90));
+        assert_eq!(recent.mean(), Some(-90));
     }
 }

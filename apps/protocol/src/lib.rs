@@ -28,8 +28,11 @@ pub struct Usage {
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Battery {
     pub percent: i64,
-    /// Positive while charging.
+    /// Averaged over the last seconds; positive while charging.
     pub current_ma: i64,
+    pub volts: f32,
+    /// What the battery holds when full; 0 if unknown.
+    pub capacity_mah: u32,
     pub celsius: f32,
 }
 

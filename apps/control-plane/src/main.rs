@@ -30,7 +30,22 @@ async fn main() -> std::io::Result<()> {
         }
     });
 
-    let source: server::Source = Arc::new(move || collect::status(Path::new("/"), *failed.lock().unwrap()));
+    let recent = Arc::new(Mutex::new(collect::Recent::default()));
+    let samples = recent.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        loop {
+            tick.tick().await;
+            if let Some(ma) = collect::current_ma(Path::new("/")) {
+                samples.lock().unwrap().push(ma);
+            }
+        }
+    });
+
+    let source: server::Source = Arc::new(move || {
+        let smoothed = recent.lock().unwrap().mean();
+        collect::status(Path::new("/"), *failed.lock().unwrap(), smoothed)
+    });
     server::serve(listener, source).await;
     Ok(())
 }
