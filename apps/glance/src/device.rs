@@ -7,6 +7,8 @@ use tokio::sync::mpsc;
 const KEY_NAME: &str = "pm8941_pwrkey";
 const EV_KEY: u16 = 1;
 const KEY_POWER: u16 = 116;
+/// Backlight level while the screen is on; this panel goes up to 2047.
+const BRIGHTNESS: u32 = 400;
 
 /// One Linux input_event on a 64-bit machine: 16 bytes of time, type, code, value.
 pub fn is_power_press(event: &[u8; 24]) -> bool {
@@ -67,7 +69,7 @@ impl Screen {
         }
         // keep kernel messages off the screen
         let _ = fs::write("/proc/sys/kernel/printk", "1");
-        let screen = Screen { backlight, brightness: max / 2 };
+        let screen = Screen { backlight, brightness: BRIGHTNESS.min(max) };
         screen.write("\x1b[?25l")?; // no cursor
         Ok(screen)
     }
