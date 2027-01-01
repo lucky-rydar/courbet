@@ -143,3 +143,14 @@ def test_profile_is_a_required_flag_and_there_are_no_targets(command):
     assert "--profile" in CliRunner().invoke(app, [command]).output
     result = CliRunner().invoke(app, [command, "-p", "debian", "all"])
     assert result.exit_code == 2 and "unexpected extra argument" in result.output
+
+
+def test_a_profile_can_swap_in_a_local_kernel(tmp_path):
+    root = workspace(tmp_path, mine="extends: debian\nsources: {linux: {path: tree}}\n")
+    p = config.load_profile(root, "mine")
+    assert p.source("linux").directory(root) == root / "profiles/mine/tree"
+
+
+def test_build_has_no_flags_that_override_the_profile():
+    result = CliRunner().invoke(app, ["build", "-p", "debian", "--source", "x"])
+    assert result.exit_code == 2 and "No such option" in result.output

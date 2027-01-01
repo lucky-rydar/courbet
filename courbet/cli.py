@@ -134,14 +134,11 @@ NoInput = Annotated[bool, typer.Option("--no-input", help="Never ask questions."
 @app.command(rich_help_panel=BUILD)
 def build(profile: ProfileOpt,
           user: User = None, ssh_key: SshKey = None, wifi: Wifi = None, no_input: NoInput = False,
-          source: Annotated[Optional[Path], typer.Option(help="Use this local kernel tree instead.")] = None,
           jobs: Annotated[Optional[int], typer.Option("--jobs", "-j", help="Parallel compile jobs.")] = None,
           verbose: Verbose = False, directory: Directory = None):
     """Build the images: sources, kernel, boot.img, rootfs.img (needs sudo)."""
     apply(verbose, directory)
     p = state.load(profile)
-    if source:
-        p.override_kernel(source)
     settings = ask_provision(user, ssh_key, wifi, sys.stdin.isatty() and not no_input)
     run = state.runner(p)
     sources.fetch_all(p, run)

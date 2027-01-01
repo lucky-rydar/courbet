@@ -144,9 +144,6 @@ class Profile:
             raise ConfigError(f"nothing matches {ref} (run `courbet fetch -p {self.name}`?)")
         return found
 
-    def override_kernel(self, directory: Path) -> None:
-        self.sources[self.kernel.source] = Source(self.kernel.source, path=directory.expanduser().resolve())
-
 
 def load_profile(root: Path, name: str) -> Profile:
     if name == "src":

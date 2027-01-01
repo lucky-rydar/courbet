@@ -38,8 +38,12 @@ Flash from another machine: `courbet flash -p debian --via user@host`.
 
 A profile is a directory with `profile.yaml` and any patches or config fragments it uses
 (see [the debian one](profiles/debian)). A source is a pinned git repository or a
-local directory (`{ path: ~/dev/linux }`), which is built as it is: no checkout, no patches.
-For a one-off: `courbet build -p debian --source ~/dev/linux`.
+local directory, which is built as it is: no checkout, no patches. To build your own kernel,
+put this in `profiles/mine/profile.yaml`:
+
+    extends: debian
+    sources:
+      linux: { path: ~/dev/linux }
 
 ## local.yaml
 
