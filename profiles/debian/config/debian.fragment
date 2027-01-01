@@ -30,3 +30,5 @@ CONFIG_TOUCHSCREEN_FOCALTECH_FT3658_SPI=y
 
 # charge limit, 15 W input
 CONFIG_CHARGER_QCOM_PM6150=y
+# podman's networking asks nftables whether an address is local
+CONFIG_NFT_FIB_INET=m

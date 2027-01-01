@@ -59,6 +59,10 @@ if [ -s "$STAGE/authorized_keys" ]; then
 fi
 
 chroot "$R" systemctl enable usb-gadget grow-root ssh NetworkManager
+if [ -e "$R/usr/lib/systemd/system/podman.socket" ]; then
+    # Debian leaves both off; without the second, containers stay down after a reboot
+    chroot "$R" systemctl enable podman.socket podman-restart.service
+fi
 # a server must not suspend
 chroot "$R" systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 

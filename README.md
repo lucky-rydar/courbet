@@ -39,6 +39,15 @@ The old boot partition is saved on the phone as `/var/backups/courbet-boot.img`.
 If the new kernel does not start, flash a `boot.img` that worked with
 `fastboot flash boot`.
 
+### Services
+
+The `debian` profile comes with Cockpit and Podman. Open
+`https://<phone>:9090` (the certificate is self-signed), log in with the phone's
+user and turn on administrative access; containers are under "Podman
+containers". Give a container the restart policy "always" to have it come back
+after a reboot. Short image names are looked up on Docker Hub; images must
+exist for arm64.
+
 ### Charging
 
 The kernel stops charging at 80 % and starts again below 75 %; the phone keeps

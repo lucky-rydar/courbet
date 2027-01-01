@@ -45,3 +45,16 @@ userspace:
   name: debian-trixie
   packages:          # extra packages to install
     - wireless-regdb # radio regulatory database; without it 5 GHz is limited
+    # web management at https://<phone>:9090, and containers
+    - cockpit-ws
+    - cockpit-system
+    - cockpit-podman
+    - podman
+    - crun
+    - netavark       # container networks
+    - aardvark-dns   # names between containers
+    - nftables
+    - passt
+    - uidmap
+    - dbus-user-session
+    - catatonit
