@@ -21,7 +21,7 @@ pub fn lines(status: &Status) -> Vec<String> {
     }
     let [one, five, fifteen] = status.load;
     out.push(format!("load     {one:.2} {five:.2} {fifteen:.2}"));
-    out.push(format!("memory   {:.1} / {:.1} GiB", gib(status.memory.used), gib(status.memory.total)));
+    out.push(format!("ram      {} / {} MiB", status.memory.used >> 20, status.memory.total >> 20));
     out.push(format!("disk     {:.1} / {:.1} GiB", gib(status.disk.used), gib(status.disk.total)));
     for a in &status.addresses {
         out.push(format!("{:<8} {}", a.interface, a.ip));
@@ -48,7 +48,7 @@ pub fn frame(lines: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::{Address, Battery};
+    use protocol::{Address, Battery, Usage};
 
     #[test]
     fn shows_what_it_was_told() {
@@ -57,10 +57,11 @@ mod tests {
             uptime_seconds: 90061,
             battery: Some(Battery { percent: 76, current_ma: -74, celsius: 27.6 }),
             addresses: vec![Address { interface: "wlan0".into(), ip: "192.0.2.5".into() }],
+            memory: Usage { used: 327 << 20, total: 5475 << 20 },
             ..Status::default()
         };
         let text = frame(&lines(&status));
-        for part in ["courbet", "1d 1h 01m 01s", "76%  -74 mA  27.6 C", "wlan0    192.0.2.5"] {
+        for part in ["courbet", "1d 1h 01m 01s", "76%  -74 mA  27.6 C", "wlan0    192.0.2.5", "ram      327 / 5475 MiB"] {
             assert!(text.contains(part), "{part} missing in {text}");
         }
         assert!(!text.contains("failed units"));
