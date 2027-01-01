@@ -72,10 +72,10 @@ def build(profile: Profile, runner: Runner, provision: Provision) -> Path:
     script, release = BUILDERS[profile.userspace.name]
     modules = profile.out / "modroot" / "lib" / "modules"
     if not modules.is_dir():
-        raise ConfigError(f"no kernel modules; run `courbet build kernel {profile.name}`")
+        raise ConfigError(f"no kernel modules; run `courbet build -p {profile.name}`")
     firmware = profile.resolve(profile.firmware)[0] if profile.firmware else None
     if firmware and not firmware.is_dir():
-        raise ConfigError(f"no firmware at {firmware}; run `courbet fetch {profile.name}`")
+        raise ConfigError(f"no firmware at {firmware}; run `courbet fetch -p {profile.name}`")
     image = profile.out / "rootfs.img"
     stage = Path(tempfile.mkdtemp(prefix="stage-", dir=profile.out))  # mode 0700
     try:

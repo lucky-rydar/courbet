@@ -141,7 +141,7 @@ class Profile:
             return [path]
         found = sorted(Path(p) for p in glob.glob(str(path)))
         if not found:
-            raise ConfigError(f"nothing matches {ref} (run `courbet fetch {self.name}`?)")
+            raise ConfigError(f"nothing matches {ref} (run `courbet fetch -p {self.name}`?)")
         return found
 
     def override_kernel(self, directory: Path) -> None:

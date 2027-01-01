@@ -2,8 +2,10 @@ import shutil
 import subprocess
 
 import pytest
+from typer.testing import CliRunner
 
 from courbet import ask, config, sources, ui, userspace
+from courbet.cli import app
 
 
 def workspace(tmp_path, **profiles):
@@ -134,3 +136,10 @@ def test_sources_live_under_out_and_src_is_not_a_profile(tmp_path):
 def test_local_settings_file_round_trips(tmp_path):
     config.save_local(tmp_path, config.Local(user="u", ssh_keys=[], wifi_ssid="a: b"))
     assert config.load_local(tmp_path) == config.Local(user="u", ssh_keys=[], wifi_ssid="a: b")
+
+
+@pytest.mark.parametrize("command", ["fetch", "build", "flash"])
+def test_profile_is_a_required_flag_and_there_are_no_targets(command):
+    assert "--profile" in CliRunner().invoke(app, [command]).output
+    result = CliRunner().invoke(app, [command, "-p", "debian", "all"])
+    assert result.exit_code == 2 and "unexpected extra argument" in result.output

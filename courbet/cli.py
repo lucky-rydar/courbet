@@ -25,7 +25,6 @@ app = typer.Typer(help="Build Linux for the Xiaomi Mi 11 Lite 4G (courbet) and f
                   no_args_is_help=True, context_settings=CONTEXT, rich_markup_mode="rich",
                   pretty_exceptions_enable=False)
 profile_app = group("Profiles: what gets built and from which sources.")
-build_app = group("Build the kernel, boot image and root filesystem.")
 
 BUILD, SETUP = "Build and flash", "Setup"
 
@@ -51,6 +50,8 @@ state = State()
 
 ProfileArg = Annotated[str, typer.Argument(metavar="PROFILE", show_default=False,
                                            help="See `courbet profile list`.")]
+ProfileOpt = Annotated[str, typer.Option("--profile", "-p", show_default=False,
+                                         help="What to build; see `courbet profile list`.")]
 Verbose = Annotated[bool, typer.Option("--verbose", "-V", help="Show the full output of every step.")]
 Directory = Annotated[Optional[Path], typer.Option("--dir", "-C", help="Workspace for out/ and local.yaml (default: here).")]
 
@@ -77,7 +78,7 @@ def common(verbose: Verbose = False, directory: Directory = None,
 # ---- build and flash ---------------------------------------------------------
 
 @app.command(rich_help_panel=BUILD)
-def fetch(profile: ProfileArg,
+def fetch(profile: ProfileOpt,
           reset: Annotated[bool, typer.Option(help="Discard changes in fetched sources.")] = False,
           verbose: Verbose = False, directory: Directory = None):
     """Download the sources of a profile and patch the kernel."""
@@ -86,27 +87,6 @@ def fetch(profile: ProfileArg,
     if reset and not typer.confirm(f"Discard all changes in the fetched sources under {state.root}/out/src?"):
         raise typer.Abort()
     sources.fetch_all(p, state.runner(p), reset)
-
-
-@build_app.command("kernel")
-def build_kernel(profile: ProfileArg,
-                 source: Annotated[Optional[Path], typer.Option(help="Build this local kernel tree instead.")] = None,
-                 jobs: Annotated[Optional[int], typer.Option("--jobs", "-j")] = None,
-                 verbose: Verbose = False, directory: Directory = None):
-    """Kernel, device tree and modules."""
-    apply(verbose, directory)
-    p = state.load(profile)
-    if source:
-        p.override_kernel(source)
-    kernel.build(p, state.runner(p), jobs)
-
-
-@build_app.command("boot")
-def build_boot(profile: ProfileArg, verbose: Verbose = False, directory: Directory = None):
-    """boot.img from the built kernel."""
-    apply(verbose, directory)
-    p = state.load(profile)
-    console.print(f"[bold]{boot.build(p, state.runner(p))}[/]")
 
 
 def ask_provision(user, ssh_key, wifi, interactive) -> userspace.Provision:
@@ -151,34 +131,28 @@ User = Annotated[Optional[str], typer.Option("--user", help="Login to create.")]
 NoInput = Annotated[bool, typer.Option("--no-input", help="Never ask questions.")]
 
 
-@build_app.command("rootfs")
-def build_rootfs(profile: ProfileArg, user: User = None, ssh_key: SshKey = None, wifi: Wifi = None, no_input: NoInput = False,
-                 verbose: Verbose = False, directory: Directory = None):
-    """Root filesystem image (needs sudo)."""
+@app.command(rich_help_panel=BUILD)
+def build(profile: ProfileOpt,
+          user: User = None, ssh_key: SshKey = None, wifi: Wifi = None, no_input: NoInput = False,
+          source: Annotated[Optional[Path], typer.Option(help="Use this local kernel tree instead.")] = None,
+          jobs: Annotated[Optional[int], typer.Option("--jobs", "-j", help="Parallel compile jobs.")] = None,
+          verbose: Verbose = False, directory: Directory = None):
+    """Build the images: sources, kernel, boot.img, rootfs.img (needs sudo)."""
     apply(verbose, directory)
     p = state.load(profile)
-    settings = ask_provision(user, ssh_key, wifi, sys.stdin.isatty() and not no_input)
-    p.out.mkdir(parents=True, exist_ok=True)
-    console.print(f"[bold]{userspace.build(p, state.runner(p), settings)}[/]")
-
-
-@build_app.command("all")
-def build_all(profile: ProfileArg, user: User = None, ssh_key: SshKey = None, wifi: Wifi = None, no_input: NoInput = False,
-              verbose: Verbose = False, directory: Directory = None):
-    """Fetch, then build everything."""
-    apply(verbose, directory)
-    p = state.load(profile)
+    if source:
+        p.override_kernel(source)
     settings = ask_provision(user, ssh_key, wifi, sys.stdin.isatty() and not no_input)
     run = state.runner(p)
     sources.fetch_all(p, run)
-    kernel.build(p, run)
+    kernel.build(p, run, jobs)
     boot.build(p, run)
     userspace.build(p, run, settings)
     console.print(f"[bold]Images are in {p.out}[/]")
 
 
 @app.command(rich_help_panel=BUILD)
-def flash(profile: ProfileArg,
+def flash(profile: ProfileOpt,
           via: Annotated[Optional[str], typer.Option(help="Flash from another machine: user@host.")] = None,
           yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
           force: Annotated[bool, typer.Option(help="Do not check that the device is a courbet.")] = False,
@@ -272,7 +246,6 @@ def doctor():
         raise typer.Exit(1)
 
 
-app.add_typer(build_app, name="build", rich_help_panel=BUILD)
 app.add_typer(profile_app, name="profile", rich_help_panel=SETUP)
 
 

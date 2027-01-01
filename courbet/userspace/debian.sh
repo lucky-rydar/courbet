@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build a Debian arm64 image. Runs as root; `courbet build rootfs` sets the variables.
+# Build a Debian arm64 image. Runs as root; `courbet build` sets the variables.
 set -euo pipefail
 : "${ROOTFS:?}" "${IMAGE:?}" "${STAGE:?}" "${OVERLAY:?}" "${MODULES:?}" "${RELEASE:?}" "${USERNAME:?}" "${OWNER:?}"
 R="$ROOTFS"

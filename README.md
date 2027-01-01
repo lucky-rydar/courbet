@@ -20,26 +20,26 @@ Pick a directory for the sources and images and run everything from it:
     mkdir ~/courbet && cd ~/courbet
     courbet create-local            # user name, SSH key, Wi-Fi network
     courbet profile list
-    courbet build all debian        # fetch, then kernel, boot.img, rootfs.img
-    courbet flash debian            # phone in fastboot mode (power + volume down)
+    courbet build -p debian         # sources, kernel, boot.img, rootfs.img
+    courbet flash -p debian         # phone in fastboot mode (power + volume down)
 
-`debian` is the profile: it says what gets built. Everything the tool produces goes to
+`-p` names the profile: it says what gets built. Everything the tool produces goes to
 `out/`: sources in `out/src/`, images in `out/<profile>/`. Use `-C DIR` or `COURBET_HOME`
 to run from elsewhere.
 
-Single steps: `courbet fetch debian`, `courbet build kernel|boot|rootfs debian`.
-Flash from another machine: `courbet flash debian --via user@host`.
+`courbet fetch -p debian` only downloads and patches the sources.
+Flash from another machine: `courbet flash -p debian --via user@host`.
 `-V` shows the full output of each step; logs are always saved in `out/<profile>/logs/`.
 
 ## Your own profile
 
     courbet profile new mine        # creates ./profiles/mine/, extending debian
-    courbet build all mine
+    courbet build -p mine
 
 A profile is a directory with `profile.yaml` and any patches or config fragments it uses
 (see [the debian one](profiles/debian)). A source is a pinned git repository or a
 local directory (`{ path: ~/dev/linux }`), which is built as it is: no checkout, no patches.
-For a one-off: `courbet build kernel debian --source ~/dev/linux`.
+For a one-off: `courbet build -p debian --source ~/dev/linux`.
 
 ## local.yaml
 
