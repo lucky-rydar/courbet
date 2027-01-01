@@ -1,0 +1,23 @@
+
+// Appended to sm7150-xiaomi-courbet.dts: charging.
+&pm6150_lsid0 {
+	charger@1000 {
+		compatible = "qcom,pm6150-charger";
+		reg = <0x1000>;
+		power-supplies = <&pm6150_qgauge>;
+		qcom,type-c = <&pm6150_typec>;
+	};
+};
+
+// The common dtsi describes a port that only gives power. Take it instead, and
+// ask a charger for 9 V: 15 W. With dr_mode "peripheral" there is no host mode
+// to lose.
+&pm6150_typec {
+	connector {
+		power-role = "sink";
+		/delete-property/ source-pdos;
+		sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)
+			     PDO_FIXED(9000, 1700, 0)>;
+		op-sink-microwatt = <10000000>;
+	};
+};

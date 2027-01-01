@@ -20,8 +20,8 @@ const BAD: [f32; 4] = [0.92, 0.30, 0.28, 1.0];
 const LEFT: f32 = 170.0;
 const RIGHT: f32 = 2310.0;
 const BAR_LEFT: f32 = LEFT + 220.0;
-const BAR_WIDTH: f32 = 1260.0;
-const BAR_HEIGHT: f32 = 52.0;
+const BAR_WIDTH: f32 = 1180.0;
+const BAR_HEIGHT: f32 = 44.0;
 
 fn fill(x: f32, y: f32, width: f32, height: f32, color: [f32; 4]) -> Quad {
     Quad { rect: [x, y, width, height], uv: [0.0; 4], color }
@@ -129,7 +129,7 @@ pub fn status(atlas: &Atlas, status: &Status) -> Vec<Quad> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use protocol::{Address, Battery, Usage};
+    use protocol::{Address, Battery, Limit, Usage};
 
     pub fn sample() -> Status {
         Status {
@@ -156,7 +156,7 @@ pub(crate) mod tests {
         let quads = status(&atlas, &sample());
         assert_eq!(widths(&quads, TRACK), [BAR_WIDTH; 4]);
         // cpu 25 %, ram 11 %, disk 36 %, battery 74 %
-        assert_eq!(widths(&quads, GOOD), [315.0, 141.0, 456.0, 932.0]);
+        assert_eq!(widths(&quads, GOOD), [295.0, 132.0, 427.0, 873.0]);
     }
 
     #[test]
@@ -169,6 +169,13 @@ pub(crate) mod tests {
         for q in status(&atlas, &full) {
             let [x, y, w, h] = q.rect;
             assert!(x >= LEFT - 10.0 && y >= 0.0 && x + w <= 2400.0 && y + h <= 1080.0, "{q:?}");
+        }
+        // the longest wording: holding at the limit while the phone outdraws the charger
+        let b = full.battery.as_mut().unwrap();
+        b.limit = Some(Limit { percent: 80, holding: true });
+        for q in status(&atlas, &full) {
+            let [x, y, w, h] = q.rect;
+            assert!(x + w <= 2400.0 && y + h <= 1080.0, "{x} {y} {w} {h}");
         }
     }
 }

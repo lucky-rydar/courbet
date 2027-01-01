@@ -19,8 +19,8 @@ impl Size {
 
     fn pixels(self) -> f32 {
         match self {
-            Size::Normal => 48.0,
-            Size::Large => 84.0,
+            Size::Normal => 40.0,
+            Size::Large => 72.0,
         }
     }
 }

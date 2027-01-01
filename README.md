@@ -39,15 +39,25 @@ The old boot partition is saved on the phone as `/var/backups/courbet-boot.img`.
 If the new kernel does not start, flash a `boot.img` that worked with
 `fastboot flash boot`.
 
-### Battery charge limit
+### Charging
 
 The kernel stops charging at 80 % and starts again below 75 %; the phone keeps
 running from the cable. To change it until the next reboot (100 turns it off):
 
     echo 90 | sudo tee /sys/class/power_supply/qcom_qg/charge_control_end_threshold
 
-The percent is estimated from the battery voltage, so it is approximate. While
-the phone is off, nothing holds the limit.
+The percent is estimated from the battery voltage, so it is approximate.
+
+With a USB PD charger the phone asks for 9 V and takes up to 15 W (negotiation
+with a real charger is not tested yet). The port only takes power: no USB host
+mode. The charge current depends on the battery temperature, because the
+hardware's own compensation is off: none below 0 °C or from 45 °C, 1 A below
+15 °C or from 40 °C, otherwise 3 A (2 A above 4.25 V). To cap it until the next
+reboot, in microamps:
+
+    echo 1500000 | sudo tee /sys/class/power_supply/qcom_qg/constant_charge_current
+
+All of this is the kernel's doing: while the phone is off it does not apply.
 `-V` shows the full output of each step; logs are always saved in `out/<profile>/logs/`.
 
 ## Your own profile

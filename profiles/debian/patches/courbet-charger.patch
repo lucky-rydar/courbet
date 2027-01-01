@@ -1,0 +1,596 @@
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -227,6 +227,13 @@
+ 	  to determine the battery state-of-charge (SOC) and supports other
+ 	  battery management features.
+ 
++config CHARGER_QCOM_PM6150
++	bool "Qualcomm PM6150 battery charger"
++	depends on BATTERY_QCOM_QG=y && TYPEC_QCOM_PMIC=y
++	help
++	  Charge limit, input current and charge current of the charger block
++	  of the PM6150, on top of what the bootloader set up.
++
+ config BATTERY_OLPC
+ 	tristate "One Laptop Per Child battery"
+ 	depends on OLPC_EC
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -39,6 +39,7 @@
+ obj-$(CONFIG_BATTERY_PMU)	+= pmu_battery.o
+ obj-$(CONFIG_BATTERY_QCOM_BATTMGR)	+= qcom_battmgr.o
+ obj-$(CONFIG_BATTERY_QCOM_QG)	+= qcom_qg.o
++obj-$(CONFIG_CHARGER_QCOM_PM6150)	+= qcom_pm6150_charger.o
+ obj-$(CONFIG_BATTERY_OLPC)	+= olpc_battery.o
+ obj-$(CONFIG_BATTERY_SAMSUNG_SDI)	+= samsung-sdi-battery.o
+ obj-$(CONFIG_BATTERY_COLLIE)	+= collie_battery.o
+--- /dev/null
++++ b/drivers/power/supply/qcom_pm6150_policy.h
+@@ -0,0 +1,62 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * How much the charger may take. No kernel headers: courbet's tests build this
++ * file on the host.
++ */
++#ifndef __QCOM_PM6150_POLICY_H
++#define __QCOM_PM6150_POLICY_H
++
++#define PM6150_INPUT_MW		15000
++
++static inline int pm6150_lower(int a, int b)
++{
++	return a < b ? a : b;
++}
++
++static inline int pm6150_higher(int a, int b)
++{
++	return a > b ? a : b;
++}
++
++static inline int pm6150_zone_ma(int temp, int volt_uv)
++{
++	if (temp < 0 || temp >= 450)
++		return 0;
++	if (temp < 150 || temp >= 400)
++		return 1000;
++	return volt_uv >= 4250000 ? 2000 : 3000;
++}
++
++/*
++ * Charge current for a battery temperature (0.1 C) and voltage. The hardware
++ * has its temperature compensation switched off, so this is what protects the
++ * battery. Drops at once; rises again only with 2 C and 50 mV to spare.
++ */
++static inline int pm6150_fcc_ma(int temp, int volt_uv, int was_ma)
++{
++	int now = pm6150_zone_ma(temp, volt_uv);
++	int spare;
++
++	if (now <= was_ma)
++		return now;
++	spare = pm6150_lower(pm6150_zone_ma(temp - 20, volt_uv + 50000),
++			     pm6150_zone_ma(temp + 20, volt_uv + 50000));
++	return pm6150_higher(was_ma, pm6150_lower(now, spare));
++}
++
++/*
++ * Input current limit from what Type-C agreed on. "wall" is the hardware
++ * having recognised a charger rather than a computer.
++ */
++static inline int pm6150_icl_ma(int online, int mv, int ma, int wall)
++{
++	if (!online || mv > 9500)
++		return 500;
++	if (mv > 5500)
++		ma = pm6150_lower(ma, PM6150_INPUT_MW * 1000 / mv);
++	else
++		ma = pm6150_lower(pm6150_higher(ma, wall ? 1500 : 500), 3000);
++	return pm6150_higher(ma / 50 * 50, 500);
++}
++
++#endif
+--- /dev/null
++++ b/drivers/power/supply/qcom_pm6150_charger.c
+@@ -0,0 +1,502 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Battery charging with the charger block of the PM6150.
++ *
++ * The bootloader leaves the block set up and running; this driver adjusts it:
++ *
++ *  - a charge limit: the float voltage is lowered so the hardware itself never
++ *    goes above it, and charging is switched off once it is reached, until the
++ *    battery has dropped below the start threshold;
++ *  - the input current, from what Type-C negotiated, up to 15 W;
++ *  - the charge current, by battery temperature and voltage.
++ *
++ * Levels are in the percent the QG fuel gauge reports, which is linear in
++ * voltage between the two design voltages of the battery. Everything shows up
++ * on the gauge's power supply: charge_control_{start,end}_threshold,
++ * charge_behaviour, and constant_charge_current and input_current_limit, which
++ * read what is set now and can be written to cap it.
++ */
++
++#include <linux/bits.h>
++#include <linux/devm-helpers.h>
++#include <linux/minmax.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/regmap.h>
++#include <linux/workqueue.h>
++
++#include "qcom_pm6150_policy.h"
++
++#define BATTERY_CHARGER_STATUS_1	0x06
++#define BATTERY_CHARGER_STATUS_MASK	GENMASK(2, 0)
++#define TERMINATE_CHARGE		5
++#define CHARGING_ENABLE_CMD		0x42
++#define CHARGING_ENABLE_CMD_BIT		BIT(0)
++#define FLOAT_VOLTAGE_CFG		0x70
++#define FAST_CHARGE_CURRENT_CFG		0x61
++
++#define APSD_RESULT_STATUS		0x308
++#define APSD_WALL_MASK			GENMASK(4, 1) /* OCP, CDP, DCP, float */
++#define CMD_ICL_OVERRIDE		0x342
++#define ICL_OVERRIDE_BIT		BIT(0)
++#define USBIN_LOAD_CFG			0x365
++#define ICL_OVERRIDE_AFTER_APSD_BIT	BIT(4)
++#define USBIN_ICL_OPTIONS		0x366
++#define USBIN_MODE_CHG_BIT		BIT(0)
++#define USBIN_CURRENT_LIMIT_CFG		0x370
++
++/* both current registers count in 50 mA */
++#define CURRENT_STEP_MA			50
++#define MOST_FCC_MA			3000
++#define MOST_ICL_MA			3000
++
++/* SMB5 float voltage: 3.6 V plus 10 mV per step */
++#define FLOAT_MIN_UV			3600000
++#define FLOAT_STEP_UV			10000
++
++#define DEFAULT_START_PERCENT		75
++#define DEFAULT_END_PERCENT		80
++#define LOWEST_PERCENT			50
++
++#define POLL_MS				10000
++/* readings in a row before switching, so a load spike does not flip it */
++#define SETTLE				3
++#define ABOVE_LIMIT_UV			20000
++#define AT_LIMIT_UV			15000
++#define TAPERED_UA			100000
++
++struct charger {
++	struct device *dev;
++	struct regmap *regmap;
++	u32 base;
++	struct power_supply *gauge;
++	struct power_supply *typec;
++	struct notifier_block typec_changed;
++	struct delayed_work work;
++	struct work_struct input_work;
++	struct mutex lock; /* the fields below and the registers */
++	int min_uv, max_uv;
++	unsigned int original_float, original_fcc, original_icl;
++	int fcc_ma, icl_ma;
++	int most_fcc_ma, most_icl_ma;
++	int policy_fcc_ma;
++	int start, end;
++	int settled;
++	bool holding;
++};
++
++static int percent_to_uv(struct charger *cl, int percent)
++{
++	return cl->min_uv + (cl->max_uv - cl->min_uv) / 100 * percent;
++}
++
++static int write_current(struct charger *cl, unsigned int reg, int ma)
++{
++	return regmap_write(cl->regmap, cl->base + reg, ma / CURRENT_STEP_MA);
++}
++
++static int set_charging(struct charger *cl, bool on)
++{
++	int ret;
++
++	ret = regmap_update_bits(cl->regmap, cl->base + CHARGING_ENABLE_CMD,
++				 CHARGING_ENABLE_CMD_BIT,
++				 on ? CHARGING_ENABLE_CMD_BIT : 0);
++	if (ret)
++		dev_err(cl->dev, "cannot %s charging: %d\n",
++			on ? "enable" : "disable", ret);
++	return ret;
++}
++
++/* The limit and the temperature both have a say in whether to charge. */
++static int apply_charging(struct charger *cl)
++{
++	return set_charging(cl, !cl->holding && cl->fcc_ma > 0);
++}
++
++static void set_holding(struct charger *cl, bool holding)
++{
++	cl->holding = holding;
++	cl->settled = 0;
++	apply_charging(cl);
++}
++
++/* Never raises the float voltage above what the bootloader had set. */
++static int set_float(struct charger *cl)
++{
++	unsigned int value = cl->original_float;
++
++	if (cl->end < 100)
++		value = min_t(unsigned int, value,
++			      (percent_to_uv(cl, cl->end) - FLOAT_MIN_UV) / FLOAT_STEP_UV);
++
++	return regmap_write(cl->regmap, cl->base + FLOAT_VOLTAGE_CFG, value);
++}
++
++static void update_current(struct charger *cl)
++{
++	union power_supply_propval temp, volts;
++	int ma;
++
++	lockdep_assert_held(&cl->lock);
++
++	if (power_supply_get_property(cl->gauge, POWER_SUPPLY_PROP_TEMP, &temp) ||
++	    power_supply_get_property(cl->gauge, POWER_SUPPLY_PROP_VOLTAGE_NOW, &volts)) {
++		/* blind: a current that is harmless at any sane temperature */
++		cl->policy_fcc_ma = 0;
++		ma = 500;
++	} else {
++		cl->policy_fcc_ma = pm6150_fcc_ma(temp.intval, volts.intval, cl->policy_fcc_ma);
++		ma = cl->policy_fcc_ma;
++	}
++	ma = min(ma, cl->most_fcc_ma);
++
++	/* zero means switched off; the register keeps its last current */
++	if (ma && write_current(cl, FAST_CHARGE_CURRENT_CFG, ma))
++		return;
++	if (ma != cl->fcc_ma)
++		dev_info(cl->dev, "charge current %d mA\n", ma);
++	cl->fcc_ma = ma;
++	apply_charging(cl);
++}
++
++static void update_input(struct charger *cl)
++{
++	union power_supply_propval online, uv, ua;
++	unsigned int apsd;
++	int ma = 500, mv = 0;
++
++	lockdep_assert_held(&cl->lock);
++
++	if (!power_supply_get_property(cl->typec, POWER_SUPPLY_PROP_ONLINE, &online) &&
++	    !power_supply_get_property(cl->typec, POWER_SUPPLY_PROP_VOLTAGE_NOW, &uv) &&
++	    !power_supply_get_property(cl->typec, POWER_SUPPLY_PROP_CURRENT_MAX, &ua) &&
++	    !regmap_read(cl->regmap, cl->base + APSD_RESULT_STATUS, &apsd)) {
++		mv = uv.intval / 1000;
++		ma = pm6150_icl_ma(online.intval, mv, ua.intval / 1000,
++				   !!(apsd & APSD_WALL_MASK));
++	}
++	ma = min(ma, cl->most_icl_ma);
++
++	if (write_current(cl, USBIN_CURRENT_LIMIT_CFG, ma))
++		return;
++	if (ma != cl->icl_ma)
++		dev_info(cl->dev, "input %d mA at %d mV\n", ma, mv);
++	cl->icl_ma = ma;
++}
++
++static void evaluate(struct charger *cl)
++{
++	union power_supply_propval volts, amps;
++	unsigned int status;
++	bool change;
++	int limit;
++
++	lockdep_assert_held(&cl->lock);
++
++	if (cl->end == 100) {
++		if (cl->holding) {
++			set_holding(cl, false);
++			power_supply_changed(cl->gauge);
++		}
++		return;
++	}
++
++	/* without readings the lowered float voltage still holds the limit */
++	if (power_supply_get_property(cl->gauge, POWER_SUPPLY_PROP_VOLTAGE_NOW, &volts) ||
++	    power_supply_get_property(cl->gauge, POWER_SUPPLY_PROP_CURRENT_NOW, &amps) ||
++	    regmap_read(cl->regmap, cl->base + BATTERY_CHARGER_STATUS_1, &status))
++		return;
++
++	limit = percent_to_uv(cl, cl->end);
++	if (cl->holding)
++		change = volts.intval < percent_to_uv(cl, cl->start);
++	else
++		change = (status & BATTERY_CHARGER_STATUS_MASK) == TERMINATE_CHARGE ||
++			 volts.intval > limit + ABOVE_LIMIT_UV ||
++			 (volts.intval >= limit - AT_LIMIT_UV &&
++			  amps.intval >= 0 && amps.intval < TAPERED_UA);
++
++	cl->settled = change ? cl->settled + 1 : 0;
++	if (cl->settled >= SETTLE) {
++		set_holding(cl, !cl->holding);
++		dev_info(cl->dev, "%s at %d uV\n",
++			 cl->holding ? "holding" : "charging again", volts.intval);
++		power_supply_changed(cl->gauge);
++	}
++}
++
++static void charger_work(struct work_struct *work)
++{
++	struct charger *cl = container_of(work, struct charger, work.work);
++
++	scoped_guard(mutex, &cl->lock) {
++		update_current(cl);
++		update_input(cl);
++		evaluate(cl);
++	}
++	schedule_delayed_work(&cl->work, msecs_to_jiffies(POLL_MS));
++}
++
++static void charger_input_work(struct work_struct *work)
++{
++	struct charger *cl = container_of(work, struct charger, input_work);
++
++	guard(mutex)(&cl->lock);
++	update_input(cl);
++}
++
++/* A new contract must not wait for the next poll. */
++static int charger_typec_changed(struct notifier_block *nb, unsigned long event, void *psy)
++{
++	struct charger *cl = container_of(nb, struct charger, typec_changed);
++
++	if (psy == cl->typec)
++		schedule_work(&cl->input_work);
++	return NOTIFY_OK;
++}
++
++static int charger_get(struct power_supply *psy, const struct power_supply_ext *ext,
++			    void *data, enum power_supply_property psp,
++			    union power_supply_propval *val)
++{
++	struct charger *cl = data;
++
++	guard(mutex)(&cl->lock);
++	switch (psp) {
++	case POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD:
++		val->intval = cl->start;
++		return 0;
++	case POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD:
++		val->intval = cl->end;
++		return 0;
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		val->intval = cl->holding ? POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE :
++					      POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
++		return 0;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
++		val->intval = cl->fcc_ma * 1000;
++		return 0;
++	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
++		val->intval = cl->icl_ma * 1000;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static int charger_set(struct power_supply *psy, const struct power_supply_ext *ext,
++			    void *data, enum power_supply_property psp,
++			    const union power_supply_propval *val)
++{
++	struct charger *cl = data;
++	int ret;
++
++	guard(mutex)(&cl->lock);
++	switch (psp) {
++	case POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD:
++		if (val->intval < LOWEST_PERCENT - 5 || val->intval >= cl->end)
++			return -EINVAL;
++		cl->start = val->intval;
++		break;
++	case POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD:
++		if (val->intval < LOWEST_PERCENT || val->intval > 100)
++			return -EINVAL;
++		cl->end = val->intval;
++		cl->start = cl->end - 5;
++		ret = set_float(cl);
++		if (ret)
++			return ret;
++		/* a raised limit takes effect at once, a lowered one after settling */
++		set_holding(cl, false);
++		break;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
++		if (val->intval < 500000 || val->intval > MOST_FCC_MA * 1000)
++			return -EINVAL;
++		cl->most_fcc_ma = val->intval / 1000;
++		break;
++	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
++		if (val->intval < 500000 || val->intval > MOST_ICL_MA * 1000)
++			return -EINVAL;
++		cl->most_icl_ma = val->intval / 1000;
++		break;
++	default:
++		return -EINVAL;
++	}
++	mod_delayed_work(system_wq, &cl->work, 0);
++	return 0;
++}
++
++static int charger_writeable(struct power_supply *psy, const struct power_supply_ext *ext,
++				  void *data, enum power_supply_property psp)
++{
++	return psp != POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR;
++}
++
++static const enum power_supply_property charger_properties[] = {
++	POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD,
++	POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD,
++	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
++	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
++};
++
++static const struct power_supply_ext charger_extension = {
++	.name = "pm6150-charger",
++	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
++			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
++	.properties = charger_properties,
++	.num_properties = ARRAY_SIZE(charger_properties),
++	.get_property = charger_get,
++	.set_property = charger_set,
++	.property_is_writeable = charger_writeable,
++};
++
++/* Give the charger back as it was found: the next system may have no driver. */
++static void charger_restore(struct charger *cl)
++{
++	power_supply_unreg_notifier(&cl->typec_changed);
++	cancel_work_sync(&cl->input_work);
++	cancel_delayed_work_sync(&cl->work);
++	guard(mutex)(&cl->lock);
++	regmap_write(cl->regmap, cl->base + USBIN_CURRENT_LIMIT_CFG, cl->original_icl);
++	regmap_write(cl->regmap, cl->base + FAST_CHARGE_CURRENT_CFG, cl->original_fcc);
++	regmap_write(cl->regmap, cl->base + FLOAT_VOLTAGE_CFG, cl->original_float);
++	set_charging(cl, true);
++}
++
++static int charger_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	union power_supply_propval min_uv, max_uv;
++	struct charger *cl;
++	int ret;
++
++	cl = devm_kzalloc(dev, sizeof(*cl), GFP_KERNEL);
++	if (!cl)
++		return -ENOMEM;
++	cl->dev = dev;
++	cl->start = DEFAULT_START_PERCENT;
++	cl->end = DEFAULT_END_PERCENT;
++
++	cl->regmap = dev_get_regmap(dev->parent, NULL);
++	if (!cl->regmap)
++		return dev_err_probe(dev, -ENODEV, "no regmap\n");
++	ret = device_property_read_u32(dev, "reg", &cl->base);
++	if (ret)
++		return dev_err_probe(dev, ret, "no reg\n");
++
++	cl->gauge = devm_power_supply_get_by_reference(dev, "power-supplies");
++	if (IS_ERR_OR_NULL(cl->gauge))
++		return dev_err_probe(dev, cl->gauge ? PTR_ERR(cl->gauge) : -EPROBE_DEFER,
++				     "no fuel gauge\n");
++	cl->typec = devm_power_supply_get_by_reference(dev, "qcom,type-c");
++	if (IS_ERR_OR_NULL(cl->typec))
++		return dev_err_probe(dev, cl->typec ? PTR_ERR(cl->typec) : -EPROBE_DEFER,
++				     "no Type-C port\n");
++	/* the gauge reads its battery data just after registering */
++	if (power_supply_get_property(cl->gauge, POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN, &min_uv) ||
++	    power_supply_get_property(cl->gauge, POWER_SUPPLY_PROP_VOLTAGE_MAX_DESIGN, &max_uv) ||
++	    max_uv.intval <= min_uv.intval)
++		return dev_err_probe(dev, -EPROBE_DEFER, "no design voltages\n");
++	cl->min_uv = min_uv.intval;
++	cl->max_uv = max_uv.intval;
++
++	ret = devm_mutex_init(dev, &cl->lock);
++	if (ret)
++		return ret;
++	ret = devm_delayed_work_autocancel(dev, &cl->work, charger_work);
++	if (ret)
++		return ret;
++	ret = devm_work_autocancel(dev, &cl->input_work, charger_input_work);
++	if (ret)
++		return ret;
++	cl->most_fcc_ma = MOST_FCC_MA;
++	cl->most_icl_ma = MOST_ICL_MA;
++
++	ret = regmap_read(cl->regmap, cl->base + FLOAT_VOLTAGE_CFG, &cl->original_float);
++	if (ret)
++		return ret;
++	ret = regmap_read(cl->regmap, cl->base + FAST_CHARGE_CURRENT_CFG, &cl->original_fcc);
++	if (ret)
++		return ret;
++	ret = regmap_read(cl->regmap, cl->base + USBIN_CURRENT_LIMIT_CFG, &cl->original_icl);
++	if (ret)
++		return ret;
++	cl->fcc_ma = cl->original_fcc * CURRENT_STEP_MA;
++	cl->icl_ma = cl->original_icl * CURRENT_STEP_MA;
++
++	/* make the input limit register the one that counts, whatever was detected */
++	ret = regmap_update_bits(cl->regmap, cl->base + USBIN_ICL_OPTIONS,
++				 USBIN_MODE_CHG_BIT, USBIN_MODE_CHG_BIT);
++	if (!ret)
++		ret = regmap_update_bits(cl->regmap, cl->base + CMD_ICL_OVERRIDE,
++					 ICL_OVERRIDE_BIT, 0);
++	if (!ret)
++		ret = regmap_update_bits(cl->regmap, cl->base + USBIN_LOAD_CFG,
++					 ICL_OVERRIDE_AFTER_APSD_BIT, ICL_OVERRIDE_AFTER_APSD_BIT);
++	if (ret)
++		return ret;
++
++	ret = set_float(cl);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot set the float voltage\n");
++
++	platform_set_drvdata(pdev, cl);
++	ret = power_supply_register_extension(cl->gauge, &charger_extension, dev, cl);
++	if (ret) {
++		regmap_write(cl->regmap, cl->base + FLOAT_VOLTAGE_CFG, cl->original_float);
++		return dev_err_probe(dev, ret, "cannot extend the fuel gauge\n");
++	}
++
++	cl->typec_changed.notifier_call = charger_typec_changed;
++	ret = power_supply_reg_notifier(&cl->typec_changed);
++	if (ret) {
++		power_supply_unregister_extension(cl->gauge, &charger_extension);
++		regmap_write(cl->regmap, cl->base + FLOAT_VOLTAGE_CFG, cl->original_float);
++		return ret;
++	}
++
++	dev_info(dev, "limit %d%%, float was 0x%02x\n", cl->end, cl->original_float);
++	schedule_delayed_work(&cl->work, 0);
++	return 0;
++}
++
++static void charger_remove(struct platform_device *pdev)
++{
++	struct charger *cl = platform_get_drvdata(pdev);
++
++	power_supply_unregister_extension(cl->gauge, &charger_extension);
++	charger_restore(cl);
++}
++
++static void charger_shutdown(struct platform_device *pdev)
++{
++	struct charger *cl = platform_get_drvdata(pdev);
++
++	if (cl)
++		charger_restore(cl);
++}
++
++static const struct of_device_id charger_match[] = {
++	{ .compatible = "qcom,pm6150-charger" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, charger_match);
++
++static struct platform_driver charger_driver = {
++	.probe = charger_probe,
++	.remove = charger_remove,
++	.shutdown = charger_shutdown,
++	.driver = {
++		.name = "qcom-pm6150-charger",
++		.of_match_table = charger_match,
++	},
++};
++module_platform_driver(charger_driver);
++
++MODULE_DESCRIPTION("PM6150 battery charger");
++MODULE_LICENSE("GPL");

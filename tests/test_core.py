@@ -214,3 +214,50 @@ def test_update_of_a_running_phone_keeps_a_backup_and_checks_the_device(tmp_path
     assert script.index("xiaomi,courbet") < backup < write < script.index("cmp ")
     assert "userdata" not in script
     assert commands[-1][-1] == "rm -rf -- /tmp/w"
+
+
+POLICY_TEST = r"""
+#include <assert.h>
+#include "policy.h"
+
+int main(void)
+{
+    /* temperature in 0.1 C, battery voltage in uV, current chosen last time in mA */
+    assert(pm6150_fcc_ma(250, 3900000, 0) == 3000);
+    assert(pm6150_fcc_ma(-1, 3900000, 3000) == 0);      /* freezing: no charging */
+    assert(pm6150_fcc_ma(450, 3900000, 3000) == 0);     /* too hot: no charging */
+    assert(pm6150_fcc_ma(100, 3900000, 3000) == 1000);  /* cool */
+    assert(pm6150_fcc_ma(400, 3900000, 3000) == 1000);  /* warm */
+    assert(pm6150_fcc_ma(250, 4260000, 3000) == 2000);  /* nearly full */
+    assert(pm6150_fcc_ma(250, 4220000, 2000) == 2000);  /* no flapping on the voltage */
+    assert(pm6150_fcc_ma(250, 4190000, 2000) == 3000);
+    /* going back up needs 2 C of margin */
+    assert(pm6150_fcc_ma(395, 3900000, 1000) == 1000);
+    assert(pm6150_fcc_ma(379, 3900000, 1000) == 3000);
+    assert(pm6150_fcc_ma(440, 3900000, 0) == 0);
+    assert(pm6150_fcc_ma(429, 3900000, 0) == 1000);
+    assert(pm6150_fcc_ma(10, 3900000, 0) == 0);
+    assert(pm6150_fcc_ma(21, 3900000, 0) == 1000);
+
+    /* online, negotiated mV, negotiated or advertised mA, wall charger */
+    assert(pm6150_icl_ma(0, 0, 0, 0) == 500);
+    assert(pm6150_icl_ma(1, 5000, 0, 0) == 500);        /* a computer */
+    assert(pm6150_icl_ma(1, 5000, 500, 1) == 1500);     /* a plain wall charger */
+    assert(pm6150_icl_ma(1, 5000, 3000, 0) == 3000);
+    assert(pm6150_icl_ma(1, 9000, 1700, 1) == 1650);    /* 15 W, not more */
+    assert(pm6150_icl_ma(1, 9000, 3000, 1) == 1650);
+    assert(pm6150_icl_ma(1, 9000, 1000, 1) == 1000);    /* a weak 9 V supply */
+    assert(pm6150_icl_ma(1, 12000, 3000, 1) == 500);    /* never asked for */
+    return 0;
+}
+"""
+
+
+@pytest.mark.skipif(not shutil.which("gcc"), reason="needs gcc")
+def test_charging_limits_follow_temperature_and_charger(tmp_path):
+    patch = (Path(__file__).parents[1] / "profiles/debian/patches/courbet-charger.patch").read_text()
+    body = patch.split("+++ b/drivers/power/supply/qcom_pm6150_policy.h\n", 1)[1].split("\n--- ", 1)[0]
+    (tmp_path / "policy.h").write_text("".join(l[1:] + "\n" for l in body.splitlines() if l.startswith("+")))
+    (tmp_path / "t.c").write_text(POLICY_TEST)
+    subprocess.run(["gcc", "-Wall", "-Werror", "-o", tmp_path / "t", tmp_path / "t.c"], check=True)
+    subprocess.run([tmp_path / "t"], check=True)
