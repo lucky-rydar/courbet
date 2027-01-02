@@ -1,0 +1,32 @@
+--- a/drivers/power/supply/qcom_qg.c	2027-01-02 13:06:40.504771045 +0200
++++ b/drivers/power/supply/qcom_qg.c	2027-01-02 13:06:40.546248178 +0200
+@@ -37,10 +37,14 @@
+ 	struct power_supply_battery_info *batt_info;
+ };
+ 
++#define QG_PERPH_SUBTYPE_REG	0x05
++#define QG_ADC_IBAT_10A		0x4
++
+ static int qcom_qg_get_current(struct qcom_qg_chip *chip, u8 offset, int *val)
+ {
+ 	s16 temp;
+ 	u8 readval[2];
++	unsigned int subtype;
+ 	int ret;
+ 
+ 	ret = regmap_bulk_read(chip->regmap, chip->base + offset, readval, 2);
+@@ -50,7 +54,13 @@
+ 	}
+ 
+ 	temp = (s16)(readval[1] << 8 | readval[0]);
+-	*val = div_s64((s64)temp * 152588, 1000);
++
++	/* The 10 A variant of the gauge counts in steps twice as large */
++	ret = regmap_read(chip->regmap, chip->base + QG_PERPH_SUBTYPE_REG, &subtype);
++	if (ret)
++		return ret;
++	*val = div_s64((s64)temp * (subtype == QG_ADC_IBAT_10A ? 305176 : 152588),
++		       1000);
+ 
+ 	/*
+ 	 * PSY API expects charging batteries to report a positive current, which is inverted

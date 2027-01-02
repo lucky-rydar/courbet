@@ -24,6 +24,7 @@ kernel:
   patches:
     - mainline-courbet:patches/*.patch
     - patches/qg-battery-status.patch
+    - patches/courbet-qg-current.patch     # the 10 A gauge read half the current
     - patches/courbet-touch.patch   # FocalTech FT3658 touchscreen driver (panel 42_02_0b variant)
     - patches/courbet-charger.patch        # charge limit 80 %, 15 W input
     - patches/courbet-wifi-vht.patch       # no 160 MHz claim, or some routers refuse 5 GHz

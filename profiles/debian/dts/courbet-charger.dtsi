@@ -21,3 +21,17 @@
 		op-sink-microwatt = <10000000>;
 	};
 };
+
+// What actually arrives over the cable, to see why charging is slow. Read-only:
+// /sys/bus/iio/devices/*/in_voltage_usb_in_*
+&pm6150_adc {
+	channel@7 {
+		reg = <ADC5_USB_IN_I>;
+		label = "usb_in_i";
+	};
+
+	channel@8 {
+		reg = <ADC5_USB_IN_V_16>;
+		label = "usb_in_v";
+	};
+};

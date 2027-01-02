@@ -26,7 +26,7 @@
  obj-$(CONFIG_BATTERY_COLLIE)	+= collie_battery.o
 --- /dev/null
 +++ b/drivers/power/supply/qcom_pm6150_policy.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,85 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * How much the charger may take. No kernel headers: courbet's tests build this
@@ -36,6 +36,9 @@
 +#define __QCOM_PM6150_POLICY_H
 +
 +#define PM6150_INPUT_MW		15000
++#define PM6150_ABOVE_LIMIT_UV	20000
++#define PM6150_AT_LIMIT_UV	15000
++#define PM6150_TAPERED_UA	100000
 +
 +static inline int pm6150_lower(int a, int b)
 +{
@@ -94,10 +97,24 @@
 +	return pm6150_higher(ma / 50 * 50, 500);
 +}
 +
++/*
++ * Whether the battery has filled up to the limit. While a large current flows
++ * the voltage at the terminals is well above the resting one, so the voltage
++ * alone says nothing until the current has tapered off.
++ */
++static inline int pm6150_limit_reached(int volt_uv, int limit_uv, int ua)
++{
++	if (ua >= PM6150_TAPERED_UA)
++		return 0;
++	if (volt_uv > limit_uv + PM6150_ABOVE_LIMIT_UV)
++		return 1;
++	return volt_uv >= limit_uv - PM6150_AT_LIMIT_UV && ua >= 0;
++}
++
 +#endif
 --- /dev/null
 +++ b/drivers/power/supply/qcom_pm6150_charger.c
-@@ -0,0 +1,504 @@
+@@ -0,0 +1,499 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Battery charging with the charger block of the PM6150.
@@ -140,7 +157,7 @@
 +
 +#define APSD_RESULT_STATUS		0x308
 +#define APSD_WALL_MASK			GENMASK(4, 1) /* OCP, CDP, DCP, float */
-+#define APSD_DCP_BIT			BIT(3)
++#define APSD_DEDICATED_MASK		(BIT(3) | BIT(1)) /* DCP, OCP */
 +#define CMD_ICL_OVERRIDE		0x342
 +#define ICL_OVERRIDE_BIT		BIT(0)
 +#define USBIN_LOAD_CFG			0x365
@@ -165,9 +182,6 @@
 +#define POLL_MS				10000
 +/* readings in a row before switching, so a load spike does not flip it */
 +#define SETTLE				3
-+#define ABOVE_LIMIT_UV			20000
-+#define AT_LIMIT_UV			15000
-+#define TAPERED_UA			100000
 +
 +struct charger {
 +	struct device *dev;
@@ -279,7 +293,7 @@
 +		mv = uv.intval / 1000;
 +		ma = pm6150_icl_ma(online.intval, mv, ua.intval / 1000,
 +				   !!(apsd & APSD_WALL_MASK),
-+				   !!(apsd & APSD_DCP_BIT));
++				   !!(apsd & APSD_DEDICATED_MASK));
 +	}
 +	ma = min(ma, cl->most_icl_ma);
 +
@@ -318,9 +332,7 @@
 +		change = volts.intval < percent_to_uv(cl, cl->start);
 +	else
 +		change = (status & BATTERY_CHARGER_STATUS_MASK) == TERMINATE_CHARGE ||
-+			 volts.intval > limit + ABOVE_LIMIT_UV ||
-+			 (volts.intval >= limit - AT_LIMIT_UV &&
-+			  amps.intval >= 0 && amps.intval < TAPERED_UA);
++			 pm6150_limit_reached(volts.intval, limit, amps.intval);
 +
 +	cl->settled = change ? cl->settled + 1 : 0;
 +	if (cl->settled >= SETTLE) {

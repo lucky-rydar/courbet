@@ -251,6 +251,15 @@ int main(void)
     assert(pm6150_icl_ma(1, 9000, 3000, 1, 0) == 1650);
     assert(pm6150_icl_ma(1, 9000, 1000, 1, 0) == 1000); /* a weak 9 V supply */
     assert(pm6150_icl_ma(1, 12000, 3000, 1, 0) == 500); /* never asked for */
+
+    /* battery uV, float uV of the limit, battery uA (positive = charging) */
+    assert(!pm6150_limit_reached(4221000, 4200000, 1700000)); /* only the charge current lifts it */
+    assert(!pm6150_limit_reached(4200000, 4200000, 400000));  /* still filling */
+    assert(pm6150_limit_reached(4200000, 4200000, 90000));    /* tapered off: full to the limit */
+    assert(pm6150_limit_reached(4300000, 4200000, -200000));  /* already above, limit lowered */
+    assert(pm6150_limit_reached(4230000, 4200000, 0));
+    assert(!pm6150_limit_reached(4190000, 4200000, -200000)); /* below and feeding the phone */
+    assert(!pm6150_limit_reached(4100000, 4200000, 0));
     return 0;
 }
 """
