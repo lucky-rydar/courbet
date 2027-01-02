@@ -58,8 +58,10 @@ running from the cable. To change it until the next reboot (100 turns it off):
 The percent is estimated from the battery voltage, so it is approximate.
 
 With a USB PD charger the phone asks for 9 V and takes up to 15 W (negotiation
-with a real charger is not tested yet). The port only takes power: no USB host
-mode. The charge current depends on the battery temperature, because the
+with a real charger is not tested yet). A wall charger without PD (a QC one
+behind a USB-A cable, say) gets up to 3 A at 5 V, also 15 W; the hardware takes
+less if the voltage sags. A computer's port is taken at its word. The port only
+takes power: no USB host mode. The charge current depends on the battery temperature, because the
 hardware's own compensation is off: none below 0 °C or from 45 °C, 1 A below
 15 °C or from 40 °C, otherwise 3 A (2 A above 4.25 V). To cap it until the next
 reboot, in microamps:

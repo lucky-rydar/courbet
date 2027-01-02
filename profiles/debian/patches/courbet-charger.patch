@@ -26,7 +26,7 @@
  obj-$(CONFIG_BATTERY_COLLIE)	+= collie_battery.o
 --- /dev/null
 +++ b/drivers/power/supply/qcom_pm6150_policy.h
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,68 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * How much the charger may take. No kernel headers: courbet's tests build this
@@ -75,14 +75,20 @@
 +
 +/*
 + * Input current limit from what Type-C agreed on. "wall" is the hardware
-+ * having recognised a charger rather than a computer.
++ * having recognised a charger rather than a computer, "dedicated" a charger
++ * that carries no data at all. Such a one behind a USB-A cable has no way to
++ * say what it can give; it gets 3 A, and the hardware's input current limiting
++ * (AICL) backs off if the voltage sags.
 + */
-+static inline int pm6150_icl_ma(int online, int mv, int ma, int wall)
++static inline int pm6150_icl_ma(int online, int mv, int ma, int wall,
++				int dedicated)
 +{
 +	if (!online || mv > 9500)
 +		return 500;
 +	if (mv > 5500)
 +		ma = pm6150_lower(ma, PM6150_INPUT_MW * 1000 / mv);
++	else if (dedicated && ma < 1500)
++		ma = 3000;
 +	else
 +		ma = pm6150_lower(pm6150_higher(ma, wall ? 1500 : 500), 3000);
 +	return pm6150_higher(ma / 50 * 50, 500);
@@ -91,7 +97,7 @@
 +#endif
 --- /dev/null
 +++ b/drivers/power/supply/qcom_pm6150_charger.c
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,504 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Battery charging with the charger block of the PM6150.
@@ -134,6 +140,7 @@
 +
 +#define APSD_RESULT_STATUS		0x308
 +#define APSD_WALL_MASK			GENMASK(4, 1) /* OCP, CDP, DCP, float */
++#define APSD_DCP_BIT			BIT(3)
 +#define CMD_ICL_OVERRIDE		0x342
 +#define ICL_OVERRIDE_BIT		BIT(0)
 +#define USBIN_LOAD_CFG			0x365
@@ -271,7 +278,8 @@
 +	    !regmap_read(cl->regmap, cl->base + APSD_RESULT_STATUS, &apsd)) {
 +		mv = uv.intval / 1000;
 +		ma = pm6150_icl_ma(online.intval, mv, ua.intval / 1000,
-+				   !!(apsd & APSD_WALL_MASK));
++				   !!(apsd & APSD_WALL_MASK),
++				   !!(apsd & APSD_DCP_BIT));
 +	}
 +	ma = min(ma, cl->most_icl_ma);
 +

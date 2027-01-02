@@ -239,15 +239,18 @@ int main(void)
     assert(pm6150_fcc_ma(10, 3900000, 0) == 0);
     assert(pm6150_fcc_ma(21, 3900000, 0) == 1000);
 
-    /* online, negotiated mV, negotiated or advertised mA, wall charger */
-    assert(pm6150_icl_ma(0, 0, 0, 0) == 500);
-    assert(pm6150_icl_ma(1, 5000, 0, 0) == 500);        /* a computer */
-    assert(pm6150_icl_ma(1, 5000, 500, 1) == 1500);     /* a plain wall charger */
-    assert(pm6150_icl_ma(1, 5000, 3000, 0) == 3000);
-    assert(pm6150_icl_ma(1, 9000, 1700, 1) == 1650);    /* 15 W, not more */
-    assert(pm6150_icl_ma(1, 9000, 3000, 1) == 1650);
-    assert(pm6150_icl_ma(1, 9000, 1000, 1) == 1000);    /* a weak 9 V supply */
-    assert(pm6150_icl_ma(1, 12000, 3000, 1) == 500);    /* never asked for */
+    /* online, negotiated mV, negotiated or advertised mA, wall charger,
+     * dedicated charger (data pins shorted: neither a computer nor a hub) */
+    assert(pm6150_icl_ma(0, 0, 0, 0, 0) == 500);
+    assert(pm6150_icl_ma(1, 5000, 0, 0, 0) == 500);     /* a computer */
+    assert(pm6150_icl_ma(1, 5000, 500, 1, 0) == 1500);  /* a charging port of a computer */
+    assert(pm6150_icl_ma(1, 5000, 0, 1, 1) == 3000);    /* a wall charger: 15 W at 5 V */
+    assert(pm6150_icl_ma(1, 5000, 1500, 1, 1) == 1500); /* Type-C said 1.5 A: keep to it */
+    assert(pm6150_icl_ma(1, 5000, 3000, 0, 0) == 3000);
+    assert(pm6150_icl_ma(1, 9000, 1700, 1, 1) == 1650); /* 15 W, not more */
+    assert(pm6150_icl_ma(1, 9000, 3000, 1, 0) == 1650);
+    assert(pm6150_icl_ma(1, 9000, 1000, 1, 0) == 1000); /* a weak 9 V supply */
+    assert(pm6150_icl_ma(1, 12000, 3000, 1, 0) == 500); /* never asked for */
     return 0;
 }
 """
